@@ -3,6 +3,7 @@
 #include <system_error>
 #include <utility>
 #include <stdexcept>
+#include <cassert>
 
 Socket::Socket(int domain, int type, int protocol)
     : fd_(::socket(domain, type, protocol)), domain_(domain)
@@ -179,6 +180,41 @@ ssize_t Socket::send(
         }
         throw std::system_error(error, std::system_category(), "send");
     }
+}
+
+bool Socket::readFull(void *buf, size_t len) {
+    auto* cursor = static_cast<char *>(buf);
+
+    while (len > 0) {
+        const auto received = read(cursor, len);
+        if (received == 0) {
+            return false; // Error;
+        }
+
+        const auto count =
+            static_cast<size_t>(received);
+        cursor += count;
+        len -= count;
+    }
+    return true;
+}
+
+bool Socket::writeAll(const void *buf, size_t len) {
+    auto* cursor = 
+        static_cast<const char *>(buf);
+    
+    while (len > 0) {
+        const auto sent = write(cursor, len);
+        if (sent == 0) {
+            return false;
+        }
+
+        const auto count =
+            static_cast<size_t>(sent);
+        cursor += count;
+        len -= count;
+    }
+    return true;
 }
 
 Socket::Socket(int fd, int domain, AdoptFd)

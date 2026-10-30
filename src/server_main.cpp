@@ -1,31 +1,59 @@
 #include "socket.hpp"
+#include "server.hpp"
+#include <cstdint>
 #include <iostream>
+#include <string_view>
 
-using std::endl;
+const uint32_t kMaxMsg = 4096;
 
-static void do_something(int connfd) {
-    char buffer[64]{};
+bool oneRequest(Socket& client) {
+    uint32_t len = 0;
 
-    ssize_t n = read(connfd, buffer, sizeof(buffer));
+    if (!client.readFull(&len, sizeof(len))) {
+        return false;
+    }
 
-    if (n < 0) {
-        std::cerr << "read() error\n";
-        return;
-    };
+    if (len > kMaxMsg) {
+        std::cerr << "Message too long\n";
+        return false;
+    }
 
-    std::string message(buffer, n);
-    std::cout << "client says: " << message << endl;
+    std::string request(len, '\0');
+    if (!client.readFull(request.data(), request.size())) {
+        return false;
+    }
 
-    std::string response = "world";
-    write(connfd, response.data(), response.size());
+    std::cout << "Client: " << request << '\n';
+
+    constexpr std::string_view reply = "world";
+    uint32_t replyLen = static_cast<uint32_t>(reply.size());
+
+    if (!client.writeAll(&replyLen, sizeof(replyLen))) {
+        return false;
+    }
+
+    if (!client.writeAll(reply.data(), reply.size())) {
+        return false;
+    }
+
+    return true;
 }
 
 int main() {
-    Socket socket = Socket::tcp4();
-    socket.bind("0.0.0.0", 1234);
-    socket.listen();
+    TcpServer server("127.0.0.1", 1234);
 
     while (true) {
-        // TODO
+        Socket client = server.accept();
+        try {
+            while (true) {
+                if (!oneRequest(client)) {
+                    break;
+                }
+            }
+        } catch (const std::exception& error) {
+            std::cerr << "client error: " << error.what() << '\n';
+        }
     }
+
+    return 0;
 }

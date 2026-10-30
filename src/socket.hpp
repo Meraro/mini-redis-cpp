@@ -59,6 +59,10 @@ public:
 
     ssize_t send(const void *buf, size_t len, int flags=0);
 
+    bool readFull(void *buf, size_t len);
+
+    bool writeAll(const void *buf, size_t len);
+
 private:
     int fd_;
     int domain_;
