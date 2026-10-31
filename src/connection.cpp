@@ -2,8 +2,9 @@
 
 #include <array>
 #include <cerrno>
-#include <cstring>
+#include <stdexcept>
 #include <system_error>
+#include <utility>
 
 namespace {
 bool wouldBlock(const std::system_error& error) noexcept {
@@ -12,38 +13,56 @@ bool wouldBlock(const std::system_error& error) noexcept {
 }
 }
 
+Connection::Connection(Socket client)
+    : socket_(std::move(client))
+{
+    socket_.setNonblocking(true);
+}
+
+std::string_view Connection::received_data() const noexcept {
+    if (readBuffer_.empty()) {
+        return {};
+    }
+    return {readBuffer_.data(), readBuffer_.size()};
+}
+
+void Connection::consume_received(std::size_t count) {
+    if (count > readBuffer_.size()) {
+        throw std::out_of_range("Cannot consume more than the received data");
+    }
+    readBuffer_.erase(readBuffer_.begin(), readBuffer_.begin() + count);
+}
+
+void Connection::queue_write(std::string_view data) {
+    if (!data.empty()) {
+        writeBuffer_.insert(writeBuffer_.end(), data.begin(), data.end());
+    }
+}
+
 void Connection::on_readable() {
     if (!want_read()) {
         return;
     }
 
-    std::array<std::uint8_t, kReadChunkSize> buffer;
+    std::array<char, kReadChunkSize> buffer;
     ssize_t received;
     try {
         received = socket_.read(buffer.data(), buffer.size());
     } catch (const std::system_error& error) {
         if (!wouldBlock(error)) {
-            closeRequested_ = true;
+            ioError_ = error.code();
         }
         return;
     }
 
     if (received == 0) {
-        // Minimal policy: EOF closes the connection, including incomplete input.
-        closeRequested_ = true;
+        // The peer stopped sending; queued output can still be written.
+        readEof_ = true;
         return;
     }
 
     const auto count = static_cast<std::size_t>(received);
     readBuffer_.insert(readBuffer_.end(), buffer.begin(), buffer.begin() + count);
-
-    while (!closeRequested_ && try_one_request()) {
-    }
-
-    if (want_write()) {
-        // Nonblocking: an immediate write may succeed or leave pending output.
-        on_writable();
-    }
 }
 
 void Connection::on_writable() {
@@ -57,13 +76,13 @@ void Connection::on_writable() {
                              writeBuffer_.size() - writeOffset_);
     } catch (const std::system_error& error) {
         if (!wouldBlock(error)) {
-            closeRequested_ = true;
+            ioError_ = error.code();
         }
         return;
     }
 
     if (sent == 0) {
-        closeRequested_ = true;
+        ioError_ = std::make_error_code(std::errc::io_error);
         return;
     }
 
@@ -72,30 +91,4 @@ void Connection::on_writable() {
         writeBuffer_.clear();
         writeOffset_ = 0;
     }
-}
-
-bool Connection::try_one_request() {
-    constexpr auto headerSize = sizeof(std::uint32_t);
-    if (readBuffer_.size() < headerSize) {
-        return false;
-    }
-
-    // Preserve the existing client's native-endian length header.
-    std::uint32_t length = 0;
-    std::memcpy(&length, readBuffer_.data(), headerSize);
-    if (length > kMaxMessageSize) {
-        closeRequested_ = true;
-        return false;
-    }
-
-    const auto frameSize = headerSize + static_cast<std::size_t>(length);
-    if (readBuffer_.size() < frameSize) {
-        return false;
-    }
-
-    // Echo the complete frame, including its length header.
-    const auto frameEnd = readBuffer_.begin() + frameSize;
-    writeBuffer_.insert(writeBuffer_.end(), readBuffer_.begin(), frameEnd);
-    readBuffer_.erase(readBuffer_.begin(), frameEnd);
-    return true;
 }

@@ -27,7 +27,8 @@ Socket::Socket(Socket&& other) noexcept
     : fd_(std::exchange(other.fd_, -1)),
       domain_(other.domain_),
       reuseAddr_(other.reuseAddr_),
-      reusePort_(other.reusePort_)
+      reusePort_(other.reusePort_),
+      nonBlock_(other.nonBlock_)
 {
 }
 
@@ -39,6 +40,7 @@ Socket& Socket::operator=(Socket&& other) noexcept {
         domain_ = other.domain_;
         reuseAddr_ = other.reuseAddr_;
         reusePort_ = other.reusePort_;
+        nonBlock_ = other.nonBlock_;
     }
     return *this;
 }

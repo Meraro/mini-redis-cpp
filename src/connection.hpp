@@ -4,38 +4,43 @@
 #include "socket.hpp"
 
 #include <cstddef>
-#include <cstdint>
-#include <utility>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 class Connection {
 public:
-    explicit Connection(Socket client) noexcept
-        : socket_(std::move(client)) {}
+    // Owns the socket and configures it for nonblocking I/O.
+    explicit Connection(Socket client);
 
     [[nodiscard]] bool want_read() const noexcept {
-        return !closeRequested_ && !want_write();
+        return !readEof_ && !ioError_ && !want_write();
     }
     [[nodiscard]] bool want_write() const noexcept {
-        return !closeRequested_ && writeOffset_ < writeBuffer_.size();
+        return !ioError_ && writeOffset_ < writeBuffer_.size();
     }
-    [[nodiscard]] bool want_close() const noexcept { return closeRequested_; }
+    [[nodiscard]] bool read_eof() const noexcept { return readEof_; }
+    [[nodiscard]] std::error_code io_error() const noexcept { return ioError_; }
     [[nodiscard]] int getFd() const noexcept { return socket_.getFd(); }
+
+    // Binary data; the view is invalidated by receiving or consuming input.
+    [[nodiscard]] std::string_view received_data() const noexcept;
+    void consume_received(std::size_t count);
+    // Copies the bytes so the caller can release or consume the source data.
+    void queue_write(std::string_view data);
 
     void on_readable();
     void on_writable();
 
 private:
-    static constexpr std::size_t kMaxMessageSize = 4096;
     static constexpr std::size_t kReadChunkSize = 64 * 1024;
 
     Socket socket_;
-    std::vector<std::uint8_t> readBuffer_;
-    std::vector<std::uint8_t> writeBuffer_;
+    std::vector<char> readBuffer_;
+    std::vector<char> writeBuffer_;
     std::size_t writeOffset_ = 0;
-    bool closeRequested_ = false;
-
-    bool try_one_request();
+    bool readEof_ = false;
+    std::error_code ioError_;
 };
 
 #endif

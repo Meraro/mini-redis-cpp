@@ -1,10 +1,8 @@
 #include "server.hpp"
 #include <array>
-#include <optional>
 #include <cerrno>
 #include <stdexcept>
 #include <system_error>
-#include <utility>
 
 TcpServer::TcpServer(
     const std::string& ip,
@@ -16,63 +14,7 @@ TcpServer::TcpServer(
     initialize(ip, port);
 }
 
-bool TcpServer::acceptAndStore() {
-    std::optional<Socket> accepted;
-    while (!accepted) {
-        try {
-            accepted.emplace(listener_.accept());
-        } catch (const std::system_error& error) {
-            const int code = error.code().value();
-            if (code == EINTR) {
-                continue;
-            }
-            if (code == EAGAIN || code == EWOULDBLOCK) {
-                return false;
-            }
-            throw;
-        }
-    }
-    Socket client = std::move(*accepted);
-    client.setNonblocking(true);
-    const int fd = client.getFd();
-    const auto index = static_cast<std::size_t>(fd);
-
-    if (connections_.size() <= index) {
-        connections_.resize(index + 1);
-    }
-    connections_[index] = std::make_unique<Connection>(std::move(client));
-    return true;
-}
-
-Connection* TcpServer::findConnection(int fd) noexcept {
-    if (fd < 0 || static_cast<std::size_t>(fd) >= connections_.size()) {
-        return nullptr;
-    }
-    return connections_[fd].get();
-}
-
-void TcpServer::removeConnection(int fd) noexcept {
-    if (findConnection(fd)) {
-        connections_[fd].reset();
-    }
-}
-
-void TcpServer::appendPollArgs(std::vector<pollfd>& args) const {
-    args.push_back({listener_.getFd(), POLLIN, 0});
-    for (const auto& connection : connections_) {
-        if (!connection) {
-            continue;
-        }
-        short events = 0;
-        if (connection->want_read()) {
-            events |= POLLIN;
-        }
-        if (connection->want_write()) {
-            events |= POLLOUT;
-        }
-        args.push_back({connection->getFd(), events, 0});
-    }
-}
+Socket TcpServer::accept() { return listener_.accept(); }
 
 void TcpServer::initialize(const std::string& ip, std::uint16_t port) {
     listener_.setReuseAddress(true);
