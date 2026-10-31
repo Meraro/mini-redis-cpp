@@ -3,10 +3,14 @@
 
 #include "socket.hpp"
 #include <sys/socket.h>
-#include <unordered_map>
+#include <poll.h>
+#include <vector>
 #include <cstdint>
 #include <string>
 #include <string_view>
+
+#include "connection.hpp"
+#include <memory>
 
 class TcpServer {
 public:
@@ -21,18 +25,25 @@ public:
     TcpServer(TcpServer&&) noexcept = default;
     TcpServer& operator=(TcpServer&&) noexcept = default;
 
-    Socket accept();
+    bool acceptAndStore();
 
-    void acceptAndStore();
+    Connection* findConnection(int fd) noexcept;
+    void removeConnection(int fd) noexcept;
+
+    // Append the listener first, followed by active client interests.
+    void appendPollArgs(std::vector<pollfd>& args) const;
+
+    void setNonblocking(bool enable) { listener_.setNonblocking(enable); }
+
+    int getFd() const noexcept { return listener_.getFd(); }
 
 private:
     Socket listener_;
     int backlog_;
-    std::unordered_map<int, Socket> clients_;
+    std::vector<std::unique_ptr<Connection>> connections_;
 
     void initialize(const std::string& ip, std::uint16_t port);
 
-    void clearClients();
 };
 
 class UdpServer {

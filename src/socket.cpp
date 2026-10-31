@@ -4,6 +4,7 @@
 #include <utility>
 #include <stdexcept>
 #include <cassert>
+#include <fcntl.h>
 
 Socket::Socket(int domain, int type, int protocol)
     : fd_(::socket(domain, type, protocol)), domain_(domain)
@@ -80,6 +81,29 @@ void Socket::setReusePort(bool enable) {
         throw std::system_error(error, std::system_category(), "setsockopt(SO_REUSEPORT)");
     }
     reusePort_ = enable;
+}
+
+void Socket::setNonblocking(bool enable) {
+    int flags = ::fcntl(fd_, F_GETFL, 0);
+    if (flags < 0) {
+        const int error = errno;
+        throw std::system_error(error, std::system_category(), "fcntl(F_GETFL)");
+    }
+
+    if (enable) {
+        flags |= O_NONBLOCK;
+    } else {
+        flags &= ~O_NONBLOCK;
+    }
+
+    if (::fcntl(fd_, F_SETFL, flags) == -1) {
+        const int error = errno;
+        throw std::system_error(
+            error, std::system_category(), "fcntl(F_SETFL)"
+        );
+    }
+
+    nonBlock_ = enable;
 }
 
 void Socket::bind(const std::string& ip, std::uint16_t port) {
