@@ -1,8 +1,8 @@
 #ifndef ECHO_SERVER_H
 #define ECHO_SERVER_H
 
-#include "server.hpp"
-#include "connection.hpp"
+#include "net/server.hpp"
+#include "net/connection.hpp"
 
 #include <cstddef>
 #include <cstdint>

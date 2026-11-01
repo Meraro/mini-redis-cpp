@@ -2,11 +2,11 @@
 #define CONNECTION_H
 
 #include "socket.hpp"
+#include "stream_buffer.hpp"
 
 #include <cstddef>
 #include <string_view>
 #include <system_error>
-#include <vector>
 
 class Connection {
 public:
@@ -17,7 +17,7 @@ public:
         return !readEof_ && !ioError_ && !want_write();
     }
     [[nodiscard]] bool want_write() const noexcept {
-        return !ioError_ && writeOffset_ < writeBuffer_.size();
+        return !ioError_ && !writeBuffer_.empty();
     }
     [[nodiscard]] bool read_eof() const noexcept { return readEof_; }
     [[nodiscard]] std::error_code io_error() const noexcept { return ioError_; }
@@ -36,9 +36,8 @@ private:
     static constexpr std::size_t kReadChunkSize = 64 * 1024;
 
     Socket socket_;
-    std::vector<char> readBuffer_;
-    std::vector<char> writeBuffer_;
-    std::size_t writeOffset_ = 0;
+    StreamBuffer readBuffer_;
+    StreamBuffer writeBuffer_;
     bool readEof_ = false;
     std::error_code ioError_;
 };

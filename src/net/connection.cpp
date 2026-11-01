@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cerrno>
-#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -20,23 +19,15 @@ Connection::Connection(Socket client)
 }
 
 std::string_view Connection::received_data() const noexcept {
-    if (readBuffer_.empty()) {
-        return {};
-    }
-    return {readBuffer_.data(), readBuffer_.size()};
+    return readBuffer_.readable();
 }
 
 void Connection::consume_received(std::size_t count) {
-    if (count > readBuffer_.size()) {
-        throw std::out_of_range("Cannot consume more than the received data");
-    }
-    readBuffer_.erase(readBuffer_.begin(), readBuffer_.begin() + count);
+    readBuffer_.consume(count);
 }
 
 void Connection::queue_write(std::string_view data) {
-    if (!data.empty()) {
-        writeBuffer_.insert(writeBuffer_.end(), data.begin(), data.end());
-    }
+    writeBuffer_.append(data);
 }
 
 void Connection::on_readable() {
@@ -62,7 +53,7 @@ void Connection::on_readable() {
     }
 
     const auto count = static_cast<std::size_t>(received);
-    readBuffer_.insert(readBuffer_.end(), buffer.begin(), buffer.begin() + count);
+    readBuffer_.append({buffer.data(), count});
 }
 
 void Connection::on_writable() {
@@ -72,8 +63,8 @@ void Connection::on_writable() {
 
     ssize_t sent;
     try {
-        sent = socket_.write(writeBuffer_.data() + writeOffset_,
-                             writeBuffer_.size() - writeOffset_);
+        const auto pending = writeBuffer_.readable();
+        sent = socket_.write(pending.data(), pending.size());
     } catch (const std::system_error& error) {
         if (!wouldBlock(error)) {
             ioError_ = error.code();
@@ -86,9 +77,5 @@ void Connection::on_writable() {
         return;
     }
 
-    writeOffset_ += static_cast<std::size_t>(sent);
-    if (writeOffset_ == writeBuffer_.size()) {
-        writeBuffer_.clear();
-        writeOffset_ = 0;
-    }
+    writeBuffer_.consume(static_cast<std::size_t>(sent));
 }
