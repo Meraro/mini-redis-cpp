@@ -1,5 +1,5 @@
 #include "net/socket.hpp"
-#include "redis/protocol.hpp"
+#include "redis/simple_protocol.hpp"
 #include "utility.hpp"
 
 #include <array>
@@ -10,15 +10,15 @@
 #include <string>
 #include <string_view>
 
-bool sendRequest(Socket& server, const protocol::Request& args) {
-    const auto frame = protocol::encodeRequest(args);
+bool sendRequest(Socket& server, const simple_protocol::Request& args) {
+    const auto frame = simple_protocol::encodeRequest(args);
     if (!frame) {
         return false;
     }
     if (dev::traceEnabled()) {
         dev::traceEvent("encode", server.getFd(),
                         "args=" + std::to_string(args.size()) +
-                        " body=" + std::to_string(frame->size() - protocol::HeaderSize));
+                        " body=" + std::to_string(frame->size() - simple_protocol::HeaderSize));
         dev::traceBytes("send_frame", server.getFd(), *frame);
     }
     const bool sent = server.writeAll(frame->data(), frame->size());
@@ -28,12 +28,12 @@ bool sendRequest(Socket& server, const protocol::Request& args) {
     return sent;
 }
 
-std::optional<protocol::Response> readResponse(Socket& server) {
-    std::array<char, protocol::HeaderSize> header{};
+std::optional<simple_protocol::Response> readResponse(Socket& server) {
+    std::array<char, simple_protocol::HeaderSize> header{};
     if (!server.readFull(header.data(), header.size())) {
         return std::nullopt;
     }
-    const auto length = protocol::readBodyLength({header.data(), header.size()});
+    const auto length = simple_protocol::readBodyLength({header.data(), header.size()});
     constexpr auto statusSize = sizeof(std::uint32_t);
     if (!length || *length < statusSize) {
         return std::nullopt;
@@ -47,10 +47,10 @@ std::optional<protocol::Response> readResponse(Socket& server) {
 
     std::uint32_t status = 0;
     std::memcpy(&status, body.data(), statusSize);
-    if (status > static_cast<std::uint32_t>(protocol::Status::NotFound)) {
+    if (status > static_cast<std::uint32_t>(simple_protocol::Status::NotFound)) {
         return std::nullopt;
     }
-    return protocol::Response{static_cast<protocol::Status>(status), body.substr(statusSize)};
+    return simple_protocol::Response{static_cast<simple_protocol::Status>(status), body.substr(statusSize)};
 }
 
 int main(int argc, char* argv[]) {
@@ -66,7 +66,7 @@ int main(int argc, char* argv[]) {
         constexpr std::array<std::string_view, 3> commands{
             "set name alice", "get name", "del name"};
         for (const auto command : commands) {
-            if (!sendRequest(socket, protocol::commandToRequest(command))) {
+            if (!sendRequest(socket, simple_protocol::commandToRequest(command))) {
                 std::cerr << "send request failed\n";
                 return 1;
             }

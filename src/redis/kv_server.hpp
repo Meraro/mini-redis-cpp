@@ -3,7 +3,7 @@
 
 #include "net/server.hpp"
 #include "net/connection.hpp"
-#include "protocol.hpp"
+#include "resp.hpp"
 
 #include <map>
 #include <cstdint>
@@ -20,6 +20,14 @@ public:
     void run();
 
 private:
+    enum class RequestResult {
+        NeedMoreData,
+        Processed,
+        ProtocolError,
+        EncodingError,
+        NotImplemented
+    };
+
     TcpServer server_;
     std::vector<std::unique_ptr<Connection>> connections_;
 	std::map<std::string, std::string> store_;
@@ -31,9 +39,10 @@ private:
     void removeConnection(int fd) noexcept;
     void appendPollArgs(std::vector<pollfd>& args) const;
 	
-    protocol::RequestResult tryOneRequest(Connection& connection);
+    RequestResult tryOneRequest(Connection& connection);
     [[nodiscard]]
-    protocol::Response executeRequest(const protocol::Request& request);
+    resp::Value executeRequest(const resp::Request& request);
+    resp::Value executePing(const resp::Request& request);
 	
 };
 

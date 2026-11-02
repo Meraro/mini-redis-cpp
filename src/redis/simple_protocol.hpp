@@ -1,5 +1,5 @@
-#ifndef PROTOCOL_H
-#define PROTOCOL_H
+#ifndef SIMPLE_PROTOCOL_H
+#define SIMPLE_PROTOCOL_H
 
 #include <cstddef>
 #include <cstdint>
@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace protocol {
+namespace simple_protocol {
 using Request = std::vector<std::string>;
 
 // Splits on ASCII whitespace; quoting and escaping are not interpreted.
@@ -62,7 +62,7 @@ std::optional<Request> parseRequestBody(std::string_view body);
 [[nodiscard]]
 // Checks frame completeness only; Ready does not validate the request body.
 RequestResult hasEnoughData(std::string_view data);
-void printRequest(const protocol::Request& request);
+void printRequest(const simple_protocol::Request& request);
 
 }
 #endif 

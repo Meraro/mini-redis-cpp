@@ -1,4 +1,4 @@
-#include "protocol.hpp"
+#include "simple_protocol.hpp"
 #include "utility.hpp"
 
 #include <cstddef>
@@ -7,7 +7,7 @@
 #include <optional>
 #include <utility>
 
-namespace protocol {
+namespace simple_protocol {
 
 Request commandToRequest(std::string_view command) {
     constexpr std::string_view whitespace = " \t\n\r\f\v";
@@ -195,7 +195,7 @@ RequestResult hasEnoughData(std::string_view data) {
     return extractFrame(data).state;
 }
 
-void printRequest(const protocol::Request& request) {
+void printRequest(const simple_protocol::Request& request) {
     for (const auto& r: request) {
         std::cout << dev::escapeBytes(r) << " ";
     }

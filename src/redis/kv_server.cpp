@@ -1,6 +1,6 @@
 #include "kv_server.hpp"
+#include "redis/resp.hpp"
 #include "utility.hpp"
-#include "protocol.hpp"
 
 #include <cerrno>
 #include <optional>
@@ -10,76 +10,17 @@
 #include <stdexcept>
 #include <system_error>
 #include <vector>
+#include <string_view>
 
-[[nodiscard]] 
-protocol::RequestResult KvServer::tryOneRequest(Connection& connection) {
-    const auto data = connection.received_data();
-    
-    const auto frame = protocol::extractFrame(data);
-    if (frame.state != protocol::RequestResult::Ready) {
-        return frame.state;
-    }
-    const auto request = protocol::parseRequestBody(frame.body);
-    if (!request) {
-        return protocol::RequestResult::ProtocolError;
-    }
-
-    // TODO: exchange print request <-> execute request;
-    protocol::printRequest(request.value());
-
-    const auto response = executeRequest(request.value());
-    const auto encoded = protocol::encodeResponse(response);
-
-    if (!encoded) {
-        return protocol::RequestResult::EncodingError;
-    }
-
-    connection.queue_write(*encoded);
-    connection.consume_received(frame.frameSize);
-    return protocol::RequestResult::Processed;
-}
-
-protocol::Response KvServer::executeRequest(const protocol::Request &request) {
-    protocol::Response response;
-    response.status = protocol::Status::Error;
-
-    if (request.empty()) {
-        response.data = "empty command";
-        return response;
-    } else if (request[0] == "get") {
-        if (request.size() != 2) {
-            response.data = "wrong number of arguments for get";
-            return response;
+/// Compares two strings for equality, ignoring case.
+bool iequals(std::string_view a, std::string_view b) {
+    return std::equal(
+        a.begin(), a.end(),
+        b.begin(), b.end(),
+        [](unsigned char x, unsigned char y) {
+            return std::tolower(x) == std::tolower(y);
         }
-        const auto entry = store_.find(request[1]);
-        if (entry == store_.end()) {
-            response.status = protocol::Status::NotFound;
-            return response;
-        } else {
-            response.status = protocol::Status::Ok;
-            response.data = entry->second;
-            return response;
-        }
-    } else if (request[0] == "set") {
-        if (request.size() != 3) {
-            response.data = "wrong number of arguments for set";
-            return response;
-        }
-        store_[request[1]] = request[2];
-        response.status = protocol::Status::Ok;
-        return response;
-    } else if (request[0] == "del") {
-        if (request.size() != 2) {
-            response.data = "wrong number of arguments for del";
-            return response;
-        }
-        store_.erase(request[1]);
-        response.status = protocol::Status::Ok;
-        return response;
-    } else {
-        response.data = "unknown command";
-        return response;
-    }
+    );
 }
 
 KvServer::KvServer(const std::string& ip, std::uint16_t port,
@@ -144,22 +85,26 @@ bool KvServer::handleConnection(Connection& connection, short ready) {
     if (ready & (POLLIN | POLLHUP)) {
         connection.on_readable();
     }
-    
+
     if (connection.io_error()) {
         dev::traceEvent("io_error", connection.getFd(), connection.io_error().message());
         return false;
     }
 
-    protocol::RequestResult result;
+    RequestResult result;
     do {
         result = tryOneRequest(connection);
-    } while (result == protocol::RequestResult::Processed);
+    } while (result == RequestResult::Processed);
 
-    if (result == protocol::RequestResult::ProtocolError) {
+    if (result == RequestResult::NotImplemented) {
+        dev::traceEvent("not_implemented", connection.getFd(), "RESP request handling");
+        return false;
+    }
+    if (result == RequestResult::ProtocolError) {
         dev::traceEvent("protocol_error", connection.getFd());
         return false;
     }
-    if (result == protocol::RequestResult::EncodingError) {
+    if (result == RequestResult::EncodingError) {
         dev::traceEvent("encoding_error", connection.getFd());
         return false;
     }
@@ -247,3 +192,53 @@ void KvServer::appendPollArgs(std::vector<pollfd>& args) const {
     }
 }
 
+[[nodiscard]]
+KvServer::RequestResult KvServer::tryOneRequest(Connection& connection) {
+    const auto data = connection.received_data();
+    const auto parseResult = resp::parseCommand(data);
+    if (parseResult.status != resp::ParseStatus::Complete) {
+        if (parseResult.status == resp::ParseStatus::NeedMoreData) {
+            return RequestResult::NeedMoreData;
+        }
+        if (parseResult.status == resp::ParseStatus::ProtocolError) {
+            return RequestResult::ProtocolError;
+        }
+        if (parseResult.status == resp::ParseStatus::NotImplemented) {
+            return RequestResult::NotImplemented;
+        }
+
+        return RequestResult::ProtocolError;
+    }
+    const auto value = executeRequest(parseResult.request);
+    const auto response = resp::encodeValue(value);
+    if (!response) {
+        return RequestResult::EncodingError;
+    }
+    connection.queue_write(response.value());
+    connection.consume_received(parseResult.consumed);
+
+    return RequestResult::Processed;
+}
+
+resp::Value KvServer::executeRequest(const resp::Request& request) {
+    // TODO: Dispatch commands and return a RESP value. Start with PING.
+    if (request.empty()) {
+        return { resp::Error{ "ERR empty command" } };
+    }
+    // request PING
+    if (iequals(request[0], "PING")) {
+        return executePing(request);
+    }
+    return { resp::Error{ "ERR unknown command" } };
+}
+
+resp::Value KvServer::executePing(const resp::Request &request) {
+    if (request.size() == 1) {
+        return { resp::SimpleString{ "PONG" } };
+    }
+    if (request.size() == 2) {
+        return { resp::BulkString{ request[1] } };
+    }
+
+    return { resp::Error{ "ERR wrong number of arguments for 'ping' command" }};
+}
