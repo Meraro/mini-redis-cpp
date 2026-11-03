@@ -42,7 +42,16 @@ private:
     RequestResult tryOneRequest(Connection& connection);
     [[nodiscard]]
     resp::Value executeRequest(const resp::Request& request);
+    [[nodiscard]]
     resp::Value executePing(const resp::Request& request);
+    [[nodiscard]]
+    resp::Value executeSet(const resp::Request& request);
+    [[nodiscard]]
+    resp::Value executeGet(const resp::Request& request);
+    [[nodiscard]]
+    resp::Value executeDel(const resp::Request& request);
+    [[nodiscard]]
+    resp::Value executeExists(const resp::Request& request);
 	
 };
 

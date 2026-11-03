@@ -11,6 +11,8 @@
 #include <system_error>
 #include <vector>
 #include <string_view>
+#include <algorithm>
+#include <cctype>
 
 /// Compares two strings for equality, ignoring case.
 bool iequals(std::string_view a, std::string_view b) {
@@ -229,6 +231,23 @@ resp::Value KvServer::executeRequest(const resp::Request& request) {
     if (iequals(request[0], "PING")) {
         return executePing(request);
     }
+
+    if (iequals(request[0], "SET")) {
+        return executeSet(request);
+    }
+
+    if (iequals(request[0], "GET")) {
+        return executeGet(request);
+    }
+
+    if (iequals(request[0], "DEL")) {
+        return executeDel(request);
+    }
+
+    if (iequals(request[0], "EXISTS")) {
+        return executeExists(request);
+    }
+
     return { resp::Error{ "ERR unknown command" } };
 }
 
@@ -241,4 +260,55 @@ resp::Value KvServer::executePing(const resp::Request &request) {
     }
 
     return { resp::Error{ "ERR wrong number of arguments for 'ping' command" }};
+}
+
+resp::Value KvServer::executeSet(const resp::Request &request) {
+    if (request.size() != 3) {
+        return { resp::Error{ "ERR wrong number of arguments for 'set' command" } };
+    }
+
+    store_.insert_or_assign(request[1], request[2]);
+    return { resp::SimpleString{ "OK" } };
+}
+
+resp::Value KvServer::executeGet(const resp::Request &request) {
+    if (request.size() != 2) {
+        return { resp::Error { "ERR wrong number of arguments for 'get' command"} };
+    }
+
+    auto it = store_.find(request[1]);
+    if (it == store_.end()) {
+        return { resp::NullBulkString{} };
+    }
+    return { resp::BulkString{ it->second } };
+}
+
+resp::Value KvServer::executeDel(const resp::Request &request) {
+    // TODO : Could I optimize it..?
+    // TODO : check arument count size
+    if (request.size() < 2) {
+        return {resp::Error{ "ERR wrong number of arguments for 'del' command" } };
+    }
+
+    int64_t result = 0;
+    for (size_t i=1 ; i<request.size() ; ++i) {
+        result += store_.erase(request[i]);
+    }
+
+    return resp::Value{result};
+}
+
+resp::Value KvServer::executeExists(const resp::Request &request) {
+    if (request.size() < 2) {
+        return {resp::Error{ "ERR wrong number of arguments for 'exists' command" } };
+    }
+
+    int64_t result = 0;
+    for (size_t i=1 ; i<request.size() ; ++i) {
+        if (store_.find(request[i]) != store_.end()) {
+            ++result;
+        }
+    }
+
+    return resp::Value{result};
 }
