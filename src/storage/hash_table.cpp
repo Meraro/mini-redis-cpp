@@ -1,10 +1,11 @@
 #include "hash_table.hpp"
 
 #include <cstddef>
-#include <functional>
 #include <cassert>
+#include <functional>
+#include <initializer_list>
+#include <stdexcept>
 #include <memory>
-#include <system_error>
 #include <utility>
 
 namespace {
@@ -14,31 +15,68 @@ namespace {
     }
 }
 
-std::size_t HashTable::bucketIndex(
+constexpr std::size_t HashTable::bucketIndex(
+    std::size_t hashCode,
+    std::size_t bucketCount
+) const {
+    return hashCode % bucketCount;
+}
+
+constexpr std::size_t HashTable::bucketIndex(
     std::size_t hashCode
 ) const {
-    return hashCode % buckets_.size();
+    return HashTable::bucketIndex(hashCode, current_.buckets_.size());
 }
 
 
 HashTable::HashTable(std::size_t bucketCount) {
-   assert(bucketCount > 0);
-   buckets_.resize(bucketCount);
+    if (bucketCount == 0) {
+        throw std::invalid_argument("Bucket count must be greater than zero");
+    }
+    current_.buckets_.resize(bucketCount);
+}
+
+HashTable::~HashTable() {
+    clear();
+}
+
+void HashTable::clear() noexcept {
+    const auto clearTable = [](Table& table) noexcept {
+        for (auto& bucket : table.buckets_) {
+            while (bucket) {
+                auto removed = std::move(bucket);
+                bucket = std::move(removed->next);
+            }
+        }
+        table.size_ = 0;
+    };
+
+    clearTable(current_);
+    if (old_) {
+        clearTable(*old_);
+        old_.reset();
+    }
+    rehashIndex_ = 0;
 }
 
 [[nodiscard]]
 std::size_t HashTable::size() const noexcept {
-    return size_;
+    return current_.size_ + (old_ ? old_->size_ : 0);
 }
 
 [[nodiscard]]
 const std::string* HashTable::find(std::string_view key) const {
     const auto hashCode = hashKey(key);
-    const auto index = bucketIndex(hashCode);
-
-    for (const Node* node = buckets_[index].get(); node; node = node->next.get()) {
-        if (node->key == key && node->hash_code == hashCode) {
-            return &node->value;
+    for (const Table* table : {&current_, old_ ? &*old_ : nullptr}) {
+        if (!table) {
+            continue;
+        }
+        const auto index = bucketIndex(hashCode, table->buckets_.size());
+        for (const Node* node = table->buckets_[index].get(); node;
+             node = node->next.get()) {
+            if (node->hash_code == hashCode && node->key == key) {
+                return &node->value;
+            }
         }
     }
 
@@ -46,41 +84,149 @@ const std::string* HashTable::find(std::string_view key) const {
 }
 
 void HashTable::insert_or_assign(std::string key, std::string value) {
-    const auto hashCode = hashKey(key);
-    const auto index = bucketIndex(hashCode);
+    rehashStep(kRehashWorkBudget);
 
-    for (Node* node = buckets_[index].get(); node; node = node->next.get()) {
-        if (node->key == key && node->hash_code == hashCode) {
-            node->value = std::move(value);
-            return;
+    const auto hashCode = hashKey(key);
+    for (Table* table : {&current_, old_ ? &*old_ : nullptr}) {
+        if (!table) {
+            continue;
+        }
+        const auto index = bucketIndex(hashCode, table->buckets_.size());
+        for (Node* node = table->buckets_[index].get(); node;
+             node = node->next.get()) {
+            if (node->hash_code == hashCode && node->key == key) {
+                node->value = std::move(value);
+                return;
+            }
         }
     }
 
+    // Grow only for a new key, when the next insert would exceed load factor 1.
+    if (!old_ && current_.size_ >= current_.buckets_.size()) {
+        const auto bucketCount = current_.buckets_.size();
+        if (bucketCount > current_.buckets_.max_size() / 2) {
+            throw std::length_error("Hash table cannot grow further");
+        }
+        startRehash(bucketCount * 2);
+    }
+
+    const auto index = bucketIndex(hashCode);
     auto newNode = std::make_unique<Node>(Node{
         std::move(key),
         std::move(value),
         hashCode,
         nullptr
     });
-    newNode->next = std::move(buckets_[index]);
-    buckets_[index] = std::move(newNode);
-    ++size_;
+    newNode->next = std::move(current_.buckets_[index]);
+    current_.buckets_[index] = std::move(newNode);
+    ++current_.size_;
 }
 
 [[nodiscard]]
 bool HashTable::erase(std::string_view key) {
-    const auto hashCode = hashKey(key);
-    const auto index = bucketIndex(hashCode);
+    rehashStep(kRehashWorkBudget);
 
-    for (auto* link = &buckets_[index]; *link; link = &(*link)->next) {
-        const Node* node = link->get();
-        if (node->hash_code == hashCode && node->key == key) {
-            auto removed = std::move(*link);
-            *link = std::move(removed->next);
-            --size_;
-            return true;
+    const auto hashCode = hashKey(key);
+    for (Table* table : {&current_, old_ ? &*old_ : nullptr}) {
+        if (!table) {
+            continue;
+        }
+        const auto index = bucketIndex(hashCode, table->buckets_.size());
+        for (auto* link = &table->buckets_[index]; *link;
+             link = &(*link)->next) {
+            const Node* node = link->get();
+            if (node->hash_code == hashCode && node->key == key) {
+                auto removed = std::move(*link);
+                *link = std::move(removed->next);
+                --table->size_;
+                return true;
+            }
         }
     }
 
     return false;
+}
+
+void HashTable::rehash(std::size_t newBucketCount) {
+    if (newBucketCount == 0) {
+        throw std::invalid_argument("Bucket count must be greater than zero");
+    }
+    if (!old_ && newBucketCount == current_.buckets_.size()) {
+        return;
+    }
+
+    auto newBucket = std::vector<std::unique_ptr<Node>>();
+    newBucket.resize(newBucketCount);
+
+    const auto totalSize = size();
+    for (Table* table : {&current_, old_ ? &*old_ : nullptr}) {
+        if (!table) {
+            continue;
+        }
+        for (auto& bucket : table->buckets_) {
+            while (bucket) {
+                auto node = std::move(bucket);
+                bucket = std::move(node->next);
+                const auto index = bucketIndex(node->hash_code, newBucketCount);
+                node->next = std::move(newBucket[index]);
+                newBucket[index] = std::move(node);
+            }
+        }
+    }
+
+    current_.buckets_ = std::move(newBucket);
+    current_.size_ = totalSize;
+    old_.reset();
+    rehashIndex_ = 0;
+}
+
+void HashTable::startRehash(std::size_t newBucketCount) {
+    if (old_) {
+        throw std::logic_error("Rehashing is already in progress");
+    }
+    if (newBucketCount <= current_.buckets_.size()) {
+        throw std::invalid_argument(
+            "New bucket count must be greater than the current bucket count"
+        );
+    }
+
+    // Allocate before changing ownership so allocation failure preserves data.
+    Table newTable;
+    newTable.buckets_.resize(newBucketCount);
+
+    old_.emplace(std::move(current_));
+    current_ = std::move(newTable);
+    current_.size_ = 0;
+    rehashIndex_ = 0;
+}
+
+void HashTable::rehashStep(std::size_t workBudget) noexcept {
+    if (workBudget == 0 || !old_) {
+        return;
+    }
+
+    while (workBudget > 0 && old_->size_ > 0) {
+        assert(rehashIndex_ < old_->buckets_.size());
+        auto& bucket = old_->buckets_[rehashIndex_];
+        --workBudget;
+
+        if (!bucket) {
+            ++rehashIndex_;
+            continue;
+        }
+
+        auto node = std::move(bucket);
+        bucket = std::move(node->next);
+
+        const auto index = bucketIndex(node->hash_code, current_.buckets_.size());
+        node->next = std::move(current_.buckets_[index]);
+        current_.buckets_[index] = std::move(node);
+        --old_->size_;
+        ++current_.size_;
+    }
+
+    if (old_->size_ == 0) {
+        old_.reset();
+        rehashIndex_ = 0;
+    }
 }

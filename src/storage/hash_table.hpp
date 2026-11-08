@@ -16,6 +16,11 @@ struct Node {
     std::unique_ptr<Node> next;
 };
 
+struct Table {
+    std::vector<std::unique_ptr<Node>> buckets_;
+    std::size_t size_ = 0;  // Number of entries in this table, not buckets.
+};
+
 class HashTable {
 public:
     explicit HashTable(std::size_t bucketCount = 8);
@@ -29,13 +34,24 @@ public:
     bool erase(std::string_view key);
     [[nodiscard]]
     std::size_t size() const noexcept;
+
+    // rehashing
+    void rehash(std::size_t newBucketCount);
+    // One work unit visits an empty bucket or moves a single node.
+    void rehashStep(std::size_t workBudget) noexcept;
 private:
-    std::vector<std::unique_ptr<Node>> buckets_;
-    std::size_t size_ = 0;
+    static constexpr std::size_t kRehashWorkBudget = 16;
+
+    Table current_;
+    std::optional<Table> old_;
+    std::size_t rehashIndex_ = 0;
 
     [[nodiscard]]
-    std::size_t bucketIndex(std::size_t hashCode) const;
+    constexpr std::size_t bucketIndex(std::size_t hashCode) const;
+    constexpr std::size_t bucketIndex(std::size_t hashCode, std::size_t bucketCount) const;
 
+    // Start migration; node transfer is handled separately.
+    void startRehash(std::size_t newBucketCount);
 };
 
 

@@ -26,8 +26,8 @@ bool iequals(std::string_view a, std::string_view b) {
 }
 
 KvServer::KvServer(const std::string& ip, std::uint16_t port,
-                       int domain, int backlog)
-    : server_(ip, port, domain, backlog)
+                       int domain, int backlog, KeyValueStore::Backend backend)
+    : server_(ip, port, domain, backlog), store_(backend)
 {
     server_.setNonblocking(true);
     if (dev::traceEnabled()) {
@@ -223,7 +223,7 @@ KvServer::RequestResult KvServer::tryOneRequest(Connection& connection) {
 }
 
 resp::Value KvServer::executeRequest(const resp::Request& request) {
-    // TODO: Dispatch commands and return a RESP value. Start with PING.
+    store_.maintenanceStep();
     if (request.empty()) {
         return { resp::Error{ "ERR empty command" } };
     }
@@ -267,7 +267,7 @@ resp::Value KvServer::executeSet(const resp::Request &request) {
         return { resp::Error{ "ERR wrong number of arguments for 'set' command" } };
     }
 
-    store_.insert_or_assign(request[1], request[2]);
+    store_.set(request[1], request[2]);
     return { resp::SimpleString{ "OK" } };
 }
 
@@ -276,11 +276,11 @@ resp::Value KvServer::executeGet(const resp::Request &request) {
         return { resp::Error { "ERR wrong number of arguments for 'get' command"} };
     }
 
-    auto it = store_.find(request[1]);
-    if (it == store_.end()) {
+    const auto* value = store_.get(request[1]);
+    if (!value) {
         return { resp::NullBulkString{} };
     }
-    return { resp::BulkString{ it->second } };
+    return { resp::BulkString{ *value } };
 }
 
 resp::Value KvServer::executeDel(const resp::Request &request) {
@@ -305,7 +305,7 @@ resp::Value KvServer::executeExists(const resp::Request &request) {
 
     int64_t result = 0;
     for (size_t i=1 ; i<request.size() ; ++i) {
-        if (store_.find(request[i]) != store_.end()) {
+        if (store_.exists(request[i])) {
             ++result;
         }
     }

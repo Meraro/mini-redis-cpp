@@ -5,7 +5,7 @@
 #include "net/connection.hpp"
 #include "resp.hpp"
 
-#include <map>
+#include "storage/key_value_store.hpp"
 #include <cstdint>
 #include <memory>
 #include <poll.h>
@@ -15,7 +15,8 @@
 class KvServer {
 public:
     KvServer(const std::string& ip, std::uint16_t port,
-               int domain = AF_INET, int backlog = SOMAXCONN);
+               int domain = AF_INET, int backlog = SOMAXCONN,
+               KeyValueStore::Backend backend = KeyValueStore::Backend::HashTable);
 
     void run();
 
@@ -30,7 +31,7 @@ private:
 
     TcpServer server_;
     std::vector<std::unique_ptr<Connection>> connections_;
-	std::map<std::string, std::string> store_;
+	KeyValueStore store_;
 
     bool acceptAndStore();
     bool handleConnection(Connection& connection, short ready);
