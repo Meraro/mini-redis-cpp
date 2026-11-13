@@ -2,6 +2,7 @@
 #define KEY_VALUE_STORE_HPP
 
 #include "hash_table.hpp"
+#include "redis_value.hpp"
 
 #include <cstddef>
 #include <functional>
@@ -17,8 +18,9 @@ public:
     explicit KeyValueStore(Backend backend = Backend::HashTable);
 
     // Borrowed pointer; do not retain across mutations or destruction.
-    [[nodiscard]] const std::string* get(std::string_view key) const;
-    void set(std::string key, std::string value);
+    [[nodiscard]] RedisValue* get(std::string_view key);
+    [[nodiscard]] const RedisValue* get(std::string_view key) const;
+    void set(std::string key, RedisValue value);
     [[nodiscard]] bool erase(std::string_view key);
     [[nodiscard]] bool exists(std::string_view key) const;
     [[nodiscard]] std::size_t size() const noexcept;
@@ -29,7 +31,7 @@ public:
 
 private:
     static constexpr std::size_t kRehashWorkBudget = 16;
-    using Map = std::map<std::string, std::string, std::less<>>;
+    using Map = std::map<std::string, RedisValue, std::less<>>;
     std::variant<Map, HashTable> store_;
 };
 

@@ -11,23 +11,10 @@
 #include <system_error>
 #include <vector>
 #include <string_view>
-#include <algorithm>
-#include <cctype>
-
-/// Compares two strings for equality, ignoring case.
-bool iequals(std::string_view a, std::string_view b) {
-    return std::equal(
-        a.begin(), a.end(),
-        b.begin(), b.end(),
-        [](unsigned char x, unsigned char y) {
-            return std::tolower(x) == std::tolower(y);
-        }
-    );
-}
 
 KvServer::KvServer(const std::string& ip, std::uint16_t port,
                        int domain, int backlog, KeyValueStore::Backend backend)
-    : server_(ip, port, domain, backlog), store_(backend)
+    : server_(ip, port, domain, backlog), executor_(backend)
 {
     server_.setNonblocking(true);
     if (dev::traceEnabled()) {
@@ -211,7 +198,7 @@ KvServer::RequestResult KvServer::tryOneRequest(Connection& connection) {
 
         return RequestResult::ProtocolError;
     }
-    const auto value = executeRequest(parseResult.request);
+    const auto value = executor_.execute(parseResult.request);
     const auto response = resp::encodeValue(value);
     if (!response) {
         return RequestResult::EncodingError;
@@ -220,95 +207,4 @@ KvServer::RequestResult KvServer::tryOneRequest(Connection& connection) {
     connection.consume_received(parseResult.consumed);
 
     return RequestResult::Processed;
-}
-
-resp::Value KvServer::executeRequest(const resp::Request& request) {
-    store_.maintenanceStep();
-    if (request.empty()) {
-        return { resp::Error{ "ERR empty command" } };
-    }
-    // request PING
-    if (iequals(request[0], "PING")) {
-        return executePing(request);
-    }
-
-    if (iequals(request[0], "SET")) {
-        return executeSet(request);
-    }
-
-    if (iequals(request[0], "GET")) {
-        return executeGet(request);
-    }
-
-    if (iequals(request[0], "DEL")) {
-        return executeDel(request);
-    }
-
-    if (iequals(request[0], "EXISTS")) {
-        return executeExists(request);
-    }
-
-    return { resp::Error{ "ERR unknown command" } };
-}
-
-resp::Value KvServer::executePing(const resp::Request &request) {
-    if (request.size() == 1) {
-        return { resp::SimpleString{ "PONG" } };
-    }
-    if (request.size() == 2) {
-        return { resp::BulkString{ request[1] } };
-    }
-
-    return { resp::Error{ "ERR wrong number of arguments for 'ping' command" }};
-}
-
-resp::Value KvServer::executeSet(const resp::Request &request) {
-    if (request.size() != 3) {
-        return { resp::Error{ "ERR wrong number of arguments for 'set' command" } };
-    }
-
-    store_.set(request[1], request[2]);
-    return { resp::SimpleString{ "OK" } };
-}
-
-resp::Value KvServer::executeGet(const resp::Request &request) {
-    if (request.size() != 2) {
-        return { resp::Error { "ERR wrong number of arguments for 'get' command"} };
-    }
-
-    const auto* value = store_.get(request[1]);
-    if (!value) {
-        return { resp::NullBulkString{} };
-    }
-    return { resp::BulkString{ *value } };
-}
-
-resp::Value KvServer::executeDel(const resp::Request &request) {
-    // TODO : Could I optimize it..?
-    // TODO : check arument count size
-    if (request.size() < 2) {
-        return {resp::Error{ "ERR wrong number of arguments for 'del' command" } };
-    }
-
-    int64_t result = 0;
-    for (size_t i=1 ; i<request.size() ; ++i) {
-        result += store_.erase(request[i]);
-    }
-
-    return resp::Value{result};
-}
-
-resp::Value KvServer::executeExists(const resp::Request &request) {
-    if (request.size() < 2) {
-        return {resp::Error{ "ERR wrong number of arguments for 'exists' command" } };
-    }
-
-    int64_t result = 0;
-    for (size_t i=1 ; i<request.size() ; ++i) {
-        if (store_.exists(request[i])) {
-            ++result;
-        }
-    }
-
-    return resp::Value{result};
 }

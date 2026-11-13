@@ -4,8 +4,8 @@
 #include "net/server.hpp"
 #include "net/connection.hpp"
 #include "resp.hpp"
+#include "command_executor.hpp"
 
-#include "storage/key_value_store.hpp"
 #include <cstdint>
 #include <memory>
 #include <poll.h>
@@ -31,7 +31,7 @@ private:
 
     TcpServer server_;
     std::vector<std::unique_ptr<Connection>> connections_;
-	KeyValueStore store_;
+    CommandExecutor executor_;
 
     bool acceptAndStore();
     bool handleConnection(Connection& connection, short ready);
@@ -41,19 +41,6 @@ private:
     void appendPollArgs(std::vector<pollfd>& args) const;
 	
     RequestResult tryOneRequest(Connection& connection);
-    [[nodiscard]]
-    resp::Value executeRequest(const resp::Request& request);
-    [[nodiscard]]
-    resp::Value executePing(const resp::Request& request);
-    [[nodiscard]]
-    resp::Value executeSet(const resp::Request& request);
-    [[nodiscard]]
-    resp::Value executeGet(const resp::Request& request);
-    [[nodiscard]]
-    resp::Value executeDel(const resp::Request& request);
-    [[nodiscard]]
-    resp::Value executeExists(const resp::Request& request);
-	
 };
 
 #endif

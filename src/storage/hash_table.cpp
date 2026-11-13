@@ -15,14 +15,14 @@ namespace {
     }
 }
 
-constexpr std::size_t HashTable::bucketIndex(
+std::size_t HashTable::bucketIndex(
     std::size_t hashCode,
     std::size_t bucketCount
 ) const {
     return hashCode % bucketCount;
 }
 
-constexpr std::size_t HashTable::bucketIndex(
+std::size_t HashTable::bucketIndex(
     std::size_t hashCode
 ) const {
     return HashTable::bucketIndex(hashCode, current_.buckets_.size());
@@ -65,7 +65,13 @@ std::size_t HashTable::size() const noexcept {
 }
 
 [[nodiscard]]
-const std::string* HashTable::find(std::string_view key) const {
+RedisValue* HashTable::find(std::string_view key) {
+    // This overload starts with a mutable table; share the const lookup logic.
+    return const_cast<RedisValue*>(std::as_const(*this).find(key));
+}
+
+[[nodiscard]]
+const RedisValue* HashTable::find(std::string_view key) const {
     const auto hashCode = hashKey(key);
     for (const Table* table : {&current_, old_ ? &*old_ : nullptr}) {
         if (!table) {
@@ -83,7 +89,7 @@ const std::string* HashTable::find(std::string_view key) const {
     return nullptr;
 }
 
-void HashTable::insert_or_assign(std::string key, std::string value) {
+void HashTable::insert_or_assign(std::string key, RedisValue value) {
     rehashStep(kRehashWorkBudget);
 
     const auto hashCode = hashKey(key);
