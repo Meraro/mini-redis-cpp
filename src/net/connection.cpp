@@ -30,9 +30,9 @@ void Connection::queue_write(std::string_view data) {
     writeBuffer_.append(data);
 }
 
-void Connection::on_readable() {
+std::size_t Connection::on_readable() {
     if (!want_read()) {
-        return;
+        return 0;
     }
 
     std::array<char, kReadChunkSize> buffer;
@@ -43,22 +43,23 @@ void Connection::on_readable() {
         if (!wouldBlock(error)) {
             ioError_ = error.code();
         }
-        return;
+        return 0;
     }
 
     if (received == 0) {
         // The peer stopped sending; queued output can still be written.
         readEof_ = true;
-        return;
+        return 0;
     }
 
     const auto count = static_cast<std::size_t>(received);
     readBuffer_.append({buffer.data(), count});
+    return count;
 }
 
-void Connection::on_writable() {
+std::size_t Connection::on_writable() {
     if (!want_write()) {
-        return;
+        return 0;
     }
 
     ssize_t sent;
@@ -69,13 +70,15 @@ void Connection::on_writable() {
         if (!wouldBlock(error)) {
             ioError_ = error.code();
         }
-        return;
+        return 0;
     }
 
     if (sent == 0) {
         ioError_ = std::make_error_code(std::errc::io_error);
-        return;
+        return 0;
     }
 
-    writeBuffer_.consume(static_cast<std::size_t>(sent));
+    const auto count = static_cast<std::size_t>(sent);
+    writeBuffer_.consume(count);
+    return count;
 }

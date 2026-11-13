@@ -29,8 +29,10 @@ public:
     // Copies the bytes so the caller can release or consume the source data.
     void queue_write(std::string_view data);
 
-    void on_readable();
-    void on_writable();
+    // Return transferred bytes; zero means no progress, EOF, or an I/O error.
+    // Inspect read_eof() and io_error() to distinguish the latter cases.
+    std::size_t on_readable();
+    std::size_t on_writable();
 
 private:
     static constexpr std::size_t kReadChunkSize = 64 * 1024;

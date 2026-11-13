@@ -3,6 +3,8 @@
 #include "utility.hpp"
 
 #include <cerrno>
+#include <iterator>
+#include <limits>
 #include <optional>
 #include <sys/poll.h>
 #include <utility>
@@ -31,10 +33,12 @@ void KvServer::run() {
         appendPollArgs(pollArgs);
 
         const int rv = ::poll(pollArgs.data(),
-                              static_cast<nfds_t>(pollArgs.size()), -1);
+                              static_cast<nfds_t>(pollArgs.size()),
+                              nextTimeoutMs(Clock::now()));
         if (rv < 0) {
             const int error = errno;
             if (error == EINTR) {
+                processTimeouts(Clock::now());
                 continue;
             }
             throw std::system_error(error, std::system_category(), "poll");
@@ -64,6 +68,7 @@ void KvServer::run() {
                 removeConnection(fd);
             }
         }
+        processTimeouts(Clock::now());
     }
 }
 
@@ -72,7 +77,9 @@ bool KvServer::handleConnection(Connection& connection, short ready) {
         return false;
     }
     if (ready & (POLLIN | POLLHUP)) {
-        connection.on_readable();
+        if (connection.on_readable() > 0) {
+            touchConnection(connection.getFd(), Clock::now());
+        }
     }
 
     if (connection.io_error()) {
@@ -109,7 +116,9 @@ bool KvServer::handleConnection(Connection& connection, short ready) {
 
     // Optimistic write: keep any unsent output for the next POLLOUT event.
     if (connection.want_write()) {
-        connection.on_writable();
+        if (connection.on_writable() > 0) {
+            touchConnection(connection.getFd(), Clock::now());
+        }
     }
     if (connection.io_error()) {
         dev::traceEvent("io_error", connection.getFd(), connection.io_error().message());
@@ -145,7 +154,13 @@ bool KvServer::acceptAndStore() {
     if (connections_.size() <= index) {
         connections_.resize(index + 1);
     }
-    connections_[index] = std::make_unique<Connection>(std::move(client));
+    auto connection = std::make_unique<Connection>(std::move(client));
+    // Finish allocating before publishing either side of the registration.
+    idleOrder_.push_back(fd);
+    auto& managed = connections_[index];
+    managed.connection = std::move(connection);
+    managed.lastActive = Clock::now();
+    managed.idlePosition = std::prev(idleOrder_.end());
     dev::traceEvent("accept", fd);
     return true;
 }
@@ -154,19 +169,24 @@ Connection* KvServer::findConnection(int fd) noexcept {
     if (fd < 0 || static_cast<std::size_t>(fd) >= connections_.size()) {
         return nullptr;
     }
-    return connections_[fd].get();
+    return connections_[fd].connection.get();
 }
 
 void KvServer::removeConnection(int fd) noexcept {
     if (findConnection(fd)) {
         dev::traceEvent("close", fd);
-        connections_[fd].reset();
+        auto& managed = connections_[fd];
+        idleOrder_.erase(managed.idlePosition);
+        managed.connection.reset();
+        managed.lastActive = {};
+        managed.idlePosition = {};
     }
 }
 
 void KvServer::appendPollArgs(std::vector<pollfd>& args) const {
     args.push_back({server_.getFd(), POLLIN, 0});
-    for (const auto& connection : connections_) {
+    for (const auto& managed : connections_) {
+        const auto& connection = managed.connection;
         if (!connection) {
             continue;
         }
@@ -178,6 +198,40 @@ void KvServer::appendPollArgs(std::vector<pollfd>& args) const {
             events |= POLLOUT;
         }
         args.push_back({connection->getFd(), events, 0});
+    }
+}
+
+void KvServer::touchConnection(int fd, Clock::time_point now) noexcept {
+    if (!findConnection(fd)) {
+        return;
+    }
+    auto& managed = connections_[fd];
+    managed.lastActive = now;
+    idleOrder_.splice(idleOrder_.end(), idleOrder_, managed.idlePosition);
+}
+
+int KvServer::nextTimeoutMs(Clock::time_point now) const noexcept {
+    if (idleOrder_.empty()) {
+        return -1;
+    }
+    const auto deadline = connections_[idleOrder_.front()].lastActive + kIdleTimeout;
+    if (deadline <= now) {
+        return 0;
+    }
+    // Round up so a sub-millisecond remainder does not cause a busy loop.
+    const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
+    const auto maximum = std::numeric_limits<int>::max();
+    return remaining > maximum ? maximum : static_cast<int>(remaining);
+}
+
+void KvServer::processTimeouts(Clock::time_point now) noexcept {
+    while (!idleOrder_.empty()) {
+        const int fd = idleOrder_.front();
+        if (connections_[fd].lastActive + kIdleTimeout > now) {
+            break;
+        }
+        dev::traceEvent("idle_timeout", fd);
+        removeConnection(fd);
     }
 }
 

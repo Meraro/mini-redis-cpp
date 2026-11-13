@@ -6,7 +6,9 @@
 #include "resp.hpp"
 #include "command_executor.hpp"
 
+#include <chrono>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <poll.h>
 #include <string>
@@ -29,8 +31,18 @@ private:
         NotImplemented
     };
 
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto kIdleTimeout = std::chrono::seconds{60};
+
+    struct ManagedConnection {
+        std::unique_ptr<Connection> connection;
+        Clock::time_point lastActive{};
+        std::list<int>::iterator idlePosition{};
+    };
+
     TcpServer server_;
-    std::vector<std::unique_ptr<Connection>> connections_;
+    std::list<int> idleOrder_;
+    std::vector<ManagedConnection> connections_;
     CommandExecutor executor_;
 
     bool acceptAndStore();
@@ -39,6 +51,9 @@ private:
     Connection* findConnection(int fd) noexcept;
     void removeConnection(int fd) noexcept;
     void appendPollArgs(std::vector<pollfd>& args) const;
+    void touchConnection(int fd, Clock::time_point now) noexcept;
+    [[nodiscard]] int nextTimeoutMs(Clock::time_point now) const noexcept;
+    void processTimeouts(Clock::time_point now) noexcept;
 	
     RequestResult tryOneRequest(Connection& connection);
 };
