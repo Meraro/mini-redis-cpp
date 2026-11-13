@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Command dispatch, argument validation, storage operations and RESP response construction.
+ */
 #include "command_executor.hpp"
 
 #include <cerrno>
@@ -16,6 +20,7 @@
 #include <vector>
 
 namespace {
+/** @brief Compare command names in ASCII case-insensitively; never normalize keys or members this way. */
 bool iequals(std::string_view left, std::string_view right) noexcept {
     if (left.size() != right.size()) return false;
     const auto lower = [](unsigned char c) {
@@ -37,6 +42,10 @@ resp::Value wrongType() {
         "WRONGTYPE Operation against a key holding the wrong kind of value"}};
 }
 
+/**
+ * @brief Consume a whole score string, rejecting NaN, whitespace, overflow and underflow to zero.
+ * Explicit infinities are valid. The process is assumed to retain the default C numeric locale.
+ */
 std::optional<double> parseScore(const std::string& text) {
     if (text.empty()) return std::nullopt;
     const auto first = static_cast<unsigned char>(text.front());
@@ -54,6 +63,7 @@ std::optional<double> parseScore(const std::string& text) {
     return score;
 }
 
+/** @brief Parse canonical signed decimal ranks, rejecting spellings such as +1, 01 and -0. */
 std::optional<std::int64_t> parseIndex(std::string_view text) {
     // Redis integer arguments use canonical decimal spelling.
     if (text.empty() || (text.size() > 1 && text.front() == '0') ||
@@ -68,6 +78,7 @@ std::optional<std::int64_t> parseIndex(std::string_view text) {
     return value;
 }
 
+/** @brief Preserve double round trips; decimal spelling may differ from Redis output. */
 std::string formatScore(double score) {
     if (score == 0) return "0";
     if (std::isinf(score)) return score < 0 ? "-inf" : "inf";
@@ -78,6 +89,7 @@ std::string formatScore(double score) {
     return std::string(buffer, static_cast<std::size_t>(count));
 }
 
+/** @brief Translate Redis negative/inclusive ranks to zero-based offset/count; count zero means empty. */
 std::pair<std::size_t, std::size_t> normalizeRange(
     std::int64_t start, std::int64_t stop, std::size_t size) noexcept {
     if (size == 0) return {0, 0};

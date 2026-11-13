@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Entry point for the length-prefixed echo service.
+ */
 #include "echo_server.hpp"
 
 #include <exception>

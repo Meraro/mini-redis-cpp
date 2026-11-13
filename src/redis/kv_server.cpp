@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Coordinates receive, parse, execute, encode, write and idle expiration.
+ */
 #include "kv_server.hpp"
 #include "redis/resp.hpp"
 #include "utility.hpp"
@@ -207,6 +211,7 @@ void KvServer::touchConnection(int fd, Clock::time_point now) noexcept {
     }
     auto& managed = connections_[fd];
     managed.lastActive = now;
+    /** @brief A fixed timeout makes activity order equal deadline order; splice preserves the saved iterator. */
     idleOrder_.splice(idleOrder_.end(), idleOrder_, managed.idlePosition);
 }
 
@@ -252,6 +257,7 @@ KvServer::RequestResult KvServer::tryOneRequest(Connection& connection) {
 
         return RequestResult::ProtocolError;
     }
+    /** @brief Parsed arguments own their bytes; consume the receive buffer only after execution and encoding. */
     const auto value = executor_.execute(parseResult.request);
     const auto response = resp::encodeValue(value);
     if (!response) {

@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Template definitions included by avl_tree.hpp; do not compile this file separately.
+ */
 #include <algorithm>
 #include <utility>
 
@@ -52,6 +56,7 @@ template <typename Key, typename Compare>
 void AvlTree<Key, Compare>::rebalance(std::unique_ptr<Node>& node) noexcept {
     if (!node) return;
     update(*node);
+    /** @brief Balance repair must preserve counts as well as heights for rank/select to remain valid. */
     const int balance = balanceFactor(*node);
     if (balance > 1) {
         if (balanceFactor(*node->left) < 0) rotateLeft(node->left);
@@ -162,6 +167,7 @@ std::optional<std::size_t> AvlTree<Key, Compare>::rank(const Key& key) const {
         if (compare_(key, node->key)) {
             node = node->left.get();
         } else if (compare_(node->key, key)) {
+            /** @brief Moving right skips the whole left subtree and this node, all preceding the target. */
             before += subtreeSize(node->left.get()) + 1;
             node = node->right.get();
         } else {
@@ -193,6 +199,7 @@ void AvlTree<Key, Compare>::collectRange(const Node* node, std::size_t first,
                                         std::size_t last, std::size_t base,
                                         std::vector<Key>& result) {
     if (!node) return;
+    /** @brief Convert the local node position to its absolute rank before pruning irrelevant subtrees. */
     const auto position = base + subtreeSize(node->left.get());
     if (first < position) collectRange(node->left.get(), first, last, base, result);
     if (first <= position && position < last) result.push_back(node->key);

@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Lookup, chain updates and bounded node migration during table growth.
+ */
 #include "hash_table.hpp"
 
 #include <cstddef>
@@ -41,6 +45,7 @@ HashTable::~HashTable() {
 }
 
 void HashTable::clear() noexcept {
+    /** @brief Detach next before destruction to avoid recursive cleanup of a long collision chain. */
     const auto clearTable = [](Table& table) noexcept {
         for (auto& bucket : table.buckets_) {
             while (bucket) {

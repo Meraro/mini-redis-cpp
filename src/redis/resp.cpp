@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Recursive RESP2 parsing/encoding with completeness checks and resource limits.
+ */
 #include "resp.hpp"
 
 #include <charconv>
@@ -10,6 +14,10 @@
 #include <utility>
 
 namespace {
+    /**
+     * @brief Borrow the bytes preceding CRLF and advance offset only for a complete line.
+     * A final bare CR needs more data; a bare LF or invalid CRLF is a protocol error.
+     */
     resp::ParseStatus readLine(
         std::string_view data,
         std::size_t& offset,
@@ -44,6 +52,7 @@ namespace {
         return resp::ParseStatus::Complete;
     }
 
+    /** @brief Read a length/count, checking overflow before multiplication and addition. */
     std::optional<std::size_t> parseNonNegativeDecimal(std::string_view digits) {
         if (digits.empty()) {
             return std::nullopt;
@@ -64,6 +73,7 @@ namespace {
         return value;
     }
 
+    /** @brief Read a signed RESP integer with full-input and 64-bit range checks. */
     std::optional<std::int64_t> parseInteger(std::string_view digits) {
         if (digits.empty()) {
             return std::nullopt;
@@ -82,6 +92,10 @@ namespace {
         return value;
     }
 
+    /**
+     * @brief Dispatch one value by its type marker using a local parsing cursor.
+     * Publish offset/value only on success; depth and remainingValues bound recursion and work.
+     */
     resp::ParseStatus readValue(
         std::string_view data,
         std::size_t& offset,
@@ -92,6 +106,7 @@ namespace {
 
     // The header excludes the type marker; offset points to the payload.
     // Commit the value and offset only after parsing succeeds.
+    /** @brief Validate payload length and trailing CRLF, committing body offset/value only on success. */
     resp::ParseStatus readBulkString(
         std::string_view data,
         std::string_view content,
@@ -130,6 +145,7 @@ namespace {
         return ParseStatus::Complete;
     }
 
+    /** @brief Build a local recursive array before publishing it, enforcing shared depth/value budgets. */
     resp::ParseStatus readArray(
         std::string_view data,
         std::string_view content,
@@ -226,6 +242,7 @@ namespace {
         return ParseStatus::Complete;
     }
 
+    /** @brief Append only within the aggregate byte limit; partial output stays inside the top-level encoder. */
     bool appendEncodedPart(std::string& output, std::string_view part) {
         if (part.size() > resp::MaxEncodedValueSize - output.size()) {
             return false;
@@ -234,6 +251,7 @@ namespace {
         return true;
     }
 
+    /** @brief Visit the active variant and recursively encode arrays with depth and total-value budgets. */
     bool appendValue(
         const resp::Value& value,
         std::string& output,

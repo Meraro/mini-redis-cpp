@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Listener setup and datagram reception/replies; accepted TCP sockets belong to callers.
+ */
 #include "server.hpp"
 #include <array>
 #include <cerrno>

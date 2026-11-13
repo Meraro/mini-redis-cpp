@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Frame echoing and connection management using the common nonblocking transport.
+ */
 #include "echo_server.hpp"
 
 #include <cerrno>

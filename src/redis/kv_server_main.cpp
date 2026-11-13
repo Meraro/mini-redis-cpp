@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief RESP server entry point with port and hash/map backend selection.
+ */
 #include "kv_server.hpp"
 #include "utility.hpp"
 

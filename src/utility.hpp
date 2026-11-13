@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Development tracing, safe byte previews and command-line port validation.
+ */
 #ifndef MINIREDIS_UTILITY_HPP
 #define MINIREDIS_UTILITY_HPP
 
@@ -13,6 +17,7 @@
 
 namespace dev {
 
+/** @brief Read MINIREDIS_TRACE once; only the value 1 enables development tracing. */
 inline bool traceEnabled() noexcept {
     static const bool enabled = [] {
         const char* value = std::getenv("MINIREDIS_TRACE");
@@ -22,6 +27,7 @@ inline bool traceEnabled() noexcept {
 }
 
 // Escape binary bytes instead of writing terminal control characters.
+/** @brief Render binary bytes without executing terminal control characters. */
 inline std::string escapeBytes(std::string_view data) {
     std::ostringstream out;
     for (const unsigned char byte : data) {
@@ -37,6 +43,7 @@ inline std::string escapeBytes(std::string_view data) {
     return out.str();
 }
 
+/** @brief Render bytes as two-digit hexadecimal values without modifying input. */
 inline std::string hexBytes(std::string_view data) {
     std::ostringstream out;
     out << std::hex << std::setfill('0');
@@ -51,6 +58,7 @@ inline std::string hexBytes(std::string_view data) {
     return out.str();
 }
 
+/** @brief Write stage, descriptor and optional details to stderr when tracing is enabled. */
 inline void traceEvent(std::string_view stage, int fd, std::string_view detail = {}) {
     if (traceEnabled()) {
         std::cerr << "[trace] stage=" << stage << " fd=" << fd;
@@ -62,6 +70,7 @@ inline void traceEvent(std::string_view stage, int fd, std::string_view detail =
 }
 
 // A bounded preview keeps a large payload from producing unbounded log output.
+/** @brief Limit binary previews to avoid flooding logs with large payloads. */
 inline void traceBytes(std::string_view stage, int fd, std::string_view data,
                        std::size_t limit = 256) {
     if (!traceEnabled()) {
@@ -78,6 +87,7 @@ inline void traceBytes(std::string_view stage, int fd, std::string_view data,
     std::cerr << '\n' << std::flush;
 }
 
+/** @brief Validate a decimal command-line port in 1..65535; invalid input throws invalid_argument. */
 inline std::uint16_t parsePort(std::string_view text) {
     if (text.empty()) {
         throw std::invalid_argument("Port must be an integer from 1 to 65535");

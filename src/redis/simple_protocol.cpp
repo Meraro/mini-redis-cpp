@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Legacy frames using native-endian 32-bit lengths and binary string arguments.
+ */
 #include "simple_protocol.hpp"
 #include "utility.hpp"
 
@@ -26,10 +30,12 @@ Request commandToRequest(std::string_view command) {
     return request;
 }
 
+/** @brief Append native-order bytes; this is not RESP or portable network-order integer encoding. */
 void appendU32(std::string& buffer, std::uint32_t value) {
     buffer.append(reinterpret_cast<const char*>(&value), sizeof(value));
 }
 
+/** @brief Copy an integer and advance the borrowed input only when enough bytes are available. */
 [[nodiscard]]
 std::optional<std::uint32_t> readU32(std::string_view& remaining) {
     constexpr std::size_t len = sizeof(std::uint32_t);
@@ -44,6 +50,7 @@ std::optional<std::uint32_t> readU32(std::string_view& remaining) {
     return value;
 }
 
+/** @brief Copy a fixed-length string; insufficient input leaves the source view unchanged. */
 [[nodiscard]]
 std::optional<std::string> readString(
     std::string_view& remaining, 
@@ -58,6 +65,7 @@ std::optional<std::string> readString(
 }
 
 namespace {
+/** @brief Calculate body size without overflow; the outer length header is excluded. */
 bool requestSize(const Request& args, std::size_t& size) {
     if (args.size() > (MaxBodySize - HeaderSize) / HeaderSize) {
         return false;

@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Single I/O attempts, byte buffering, EOF handling and persistent error state.
+ */
 #include "connection.hpp"
 
 #include <array>

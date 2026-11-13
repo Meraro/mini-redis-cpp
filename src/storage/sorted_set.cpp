@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Keeps both indexes consistent during insertion, score updates and deletion.
+ */
 #include "sorted_set.hpp"
 
 #include "avl_tree.hpp"
@@ -35,6 +39,7 @@ bool SortedSet::insert_or_assign(std::string member, double score) {
         if (existing->second == score) return false;
 
         // Prepare both keys before mutation; string copies may allocate.
+        /** @brief Prepare owning keys before mutation so string-copy failure leaves existing contents intact. */
         const Entry previous{existing->second, existing->first};
         const Entry replacement{score, existing->first};
         if (!by_score_->insert(replacement)) {
@@ -53,6 +58,7 @@ bool SortedSet::insert_or_assign(std::string member, double score) {
         return false;
     }
 
+    /** @brief Insert the name first, but retain its iterator to undo that insertion if the tree update fails. */
     const auto inserted = by_name_.emplace(std::move(member), score).first;
     try {
         if (!by_score_->insert(Entry{score, inserted->first})) {
@@ -69,6 +75,7 @@ bool SortedSet::erase(const std::string& member) {
     const auto existing = by_name_.find(member);
     if (existing == by_name_.end()) return false;
 
+    /** @brief Finish the potentially allocating key copy before changing either index. */
     const Entry entry{existing->second, existing->first};
     if (!by_score_->erase(entry)) {
         throw std::logic_error("SortedSet indexes disagree on deletion");

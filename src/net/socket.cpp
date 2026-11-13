@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Socket creation, address conversion, ownership transfer and system-call wrappers.
+ */
 #include "socket.hpp"
 
 #include <system_error>

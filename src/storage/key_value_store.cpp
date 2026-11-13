@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Adapts map and custom HashTable operations through variant visitation.
+ */
 #include "key_value_store.hpp"
 
 #include <stdexcept>

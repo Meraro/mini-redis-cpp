@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Legacy simple_protocol client with pipelined requests; not a RESP client.
+ */
 #include "net/socket.hpp"
 #include "redis/simple_protocol.hpp"
 #include "utility.hpp"
@@ -10,6 +14,7 @@
 #include <string>
 #include <string_view>
 
+/** @brief Encode and fully send a legacy request on a blocking socket; read its response separately. */
 bool sendRequest(Socket& server, const simple_protocol::Request& args) {
     const auto frame = simple_protocol::encodeRequest(args);
     if (!frame) {
@@ -28,6 +33,7 @@ bool sendRequest(Socket& server, const simple_protocol::Request& args) {
     return sent;
 }
 
+/** @brief Validate and read one legacy response; malformed/incomplete data yields nullopt. */
 std::optional<simple_protocol::Response> readResponse(Socket& server) {
     std::array<char, simple_protocol::HeaderSize> header{};
     if (!server.readFull(header.data(), header.size())) {
