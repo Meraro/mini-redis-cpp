@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -63,8 +64,8 @@ std::optional<double> parseScore(const std::string& text) {
     return score;
 }
 
-/** @brief Parse canonical signed decimal ranks, rejecting spellings such as +1, 01 and -0. */
-std::optional<std::int64_t> parseIndex(std::string_view text) {
+/** @brief Parse canonical signed decimal integers, rejecting spellings such as +1, 01 and -0. */
+std::optional<std::int64_t> parseInteger(std::string_view text) {
     // Redis integer arguments use canonical decimal spelling.
     if (text.empty() || (text.size() > 1 && text.front() == '0') ||
         (text.size() > 1 && text.front() == '-' && text[1] == '0')) {
@@ -105,8 +106,10 @@ std::pair<std::size_t, std::size_t> normalizeRange(
 
 CommandExecutor::CommandExecutor(KeyValueStore::Backend backend) : store_(backend) {}
 
-resp::Value CommandExecutor::execute(const resp::Request& request) {
+resp::Value CommandExecutor::execute(const resp::Request& request, TimePoint now) {
+    commandTime_ = now;
     store_.maintenanceStep();
+    processTimers(now);
     if (request.empty()) return {resp::Error{"ERR empty command"}};
 
     using Handler = resp::Value (CommandExecutor::*)(const resp::Request&);
@@ -123,6 +126,11 @@ resp::Value CommandExecutor::execute(const resp::Request& request) {
         {"del", 2, 0, &CommandExecutor::executeDel},
         {"exists", 2, 0, &CommandExecutor::executeExists},
         {"type", 2, 2, &CommandExecutor::executeType},
+        {"expire", 3, 3, &CommandExecutor::executeExpire},
+        {"pexpire", 3, 3, &CommandExecutor::executePexpire},
+        {"ttl", 2, 2, &CommandExecutor::executeTtl},
+        {"pttl", 2, 2, &CommandExecutor::executePttl},
+        {"persist", 2, 2, &CommandExecutor::executePersist},
         {"zadd", 4, 0, &CommandExecutor::executeZadd},
         {"zscore", 3, 3, &CommandExecutor::executeZscore},
         {"zrem", 3, 0, &CommandExecutor::executeZrem},
@@ -153,7 +161,7 @@ resp::Value CommandExecutor::executeSet(const resp::Request& request) {
 }
 
 resp::Value CommandExecutor::executeGet(const resp::Request& request) {
-    const auto* value = store_.get(request[1]);
+    const auto* value = store_.get(request[1], commandTime_);
     if (!value) return {resp::NullBulkString{}};
     const auto* text = std::get_if<std::string>(&value->data);
     return text ? resp::Value{resp::BulkString{*text}} : wrongType();
@@ -161,18 +169,18 @@ resp::Value CommandExecutor::executeGet(const resp::Request& request) {
 
 resp::Value CommandExecutor::executeDel(const resp::Request& request) {
     std::int64_t removed = 0;
-    for (std::size_t i = 1; i < request.size(); ++i) removed += store_.erase(request[i]);
+    for (std::size_t i = 1; i < request.size(); ++i) removed += store_.erase(request[i], commandTime_);
     return {removed};
 }
 
 resp::Value CommandExecutor::executeExists(const resp::Request& request) {
     std::int64_t count = 0;
-    for (std::size_t i = 1; i < request.size(); ++i) count += store_.exists(request[i]);
+    for (std::size_t i = 1; i < request.size(); ++i) count += store_.exists(request[i], commandTime_);
     return {count};
 }
 
 resp::Value CommandExecutor::executeType(const resp::Request& request) {
-    const auto* value = store_.get(request[1]);
+    const auto* value = store_.get(request[1], commandTime_);
     if (!value) return {resp::SimpleString{"none"}};
     return {resp::SimpleString{
         std::holds_alternative<std::string>(value->data) ? "string" : "zset"}};
@@ -190,7 +198,7 @@ resp::Value CommandExecutor::executeZadd(const resp::Request& request) {
         scores.push_back(*score);
     }
 
-    auto* value = store_.get(request[1]);
+    auto* value = store_.get(request[1], commandTime_);
     auto* set = value ? std::get_if<SortedSet>(&value->data) : nullptr;
     if (value && !set) return wrongType();
 
@@ -211,7 +219,7 @@ resp::Value CommandExecutor::executeZadd(const resp::Request& request) {
 }
 
 resp::Value CommandExecutor::executeZscore(const resp::Request& request) {
-    const auto* value = store_.get(request[1]);
+    const auto* value = store_.get(request[1], commandTime_);
     if (!value) return {resp::NullBulkString{}};
     const auto* set = std::get_if<SortedSet>(&value->data);
     if (!set) return wrongType();
@@ -221,18 +229,18 @@ resp::Value CommandExecutor::executeZscore(const resp::Request& request) {
 }
 
 resp::Value CommandExecutor::executeZrem(const resp::Request& request) {
-    auto* value = store_.get(request[1]);
+    auto* value = store_.get(request[1], commandTime_);
     if (!value) return {std::int64_t{0}};
     auto* set = std::get_if<SortedSet>(&value->data);
     if (!set) return wrongType();
     std::int64_t removed = 0;
     for (std::size_t i = 2; i < request.size(); ++i) removed += set->erase(request[i]);
-    if (set->empty()) (void)store_.erase(request[1]);
+    if (set->empty()) (void)store_.erase(request[1], commandTime_);
     return {removed};
 }
 
 resp::Value CommandExecutor::executeZcard(const resp::Request& request) {
-    const auto* value = store_.get(request[1]);
+    const auto* value = store_.get(request[1], commandTime_);
     if (!value) return {std::int64_t{0}};
     const auto* set = std::get_if<SortedSet>(&value->data);
     if (!set) return wrongType();
@@ -240,7 +248,7 @@ resp::Value CommandExecutor::executeZcard(const resp::Request& request) {
 }
 
 resp::Value CommandExecutor::executeZrank(const resp::Request& request) {
-    const auto* value = store_.get(request[1]);
+    const auto* value = store_.get(request[1], commandTime_);
     if (!value) return {resp::NullBulkString{}};
     const auto* set = std::get_if<SortedSet>(&value->data);
     if (!set) return wrongType();
@@ -250,14 +258,14 @@ resp::Value CommandExecutor::executeZrank(const resp::Request& request) {
 }
 
 resp::Value CommandExecutor::executeZrange(const resp::Request& request) {
-    const auto start = parseIndex(request[2]);
-    const auto stop = parseIndex(request[3]);
+    const auto start = parseInteger(request[2]);
+    const auto stop = parseInteger(request[3]);
     if (!start || !stop) return {resp::Error{"ERR value is not an integer or out of range"}};
     if (request.size() > 5 || (request.size() == 5 && !iequals(request[4], "WITHSCORES"))) {
         return {resp::Error{"ERR syntax error"}};
     }
     const bool withScores = request.size() == 5;
-    const auto* value = store_.get(request[1]);
+    const auto* value = store_.get(request[1], commandTime_);
     if (!value) return {resp::Value::Array{}};
     const auto* set = std::get_if<SortedSet>(&value->data);
     if (!set) return wrongType();
@@ -276,4 +284,53 @@ resp::Value CommandExecutor::executeZrange(const resp::Request& request) {
         if (withScores) result.push_back(resp::Value{resp::BulkString{formatScore(entry.first)}});
     }
     return {std::move(result)};
+}
+
+void CommandExecutor::processTimers(TimePoint now) {
+    store_.processExpired(now, kExpirationWorkBudget);
+}
+
+std::optional<CommandExecutor::TimePoint> CommandExecutor::nextExpiration() const noexcept {
+    return store_.nextExpiration();
+}
+
+resp::Value CommandExecutor::setExpiration(const resp::Request& request, bool seconds) {
+    const auto duration = parseInteger(request[2]);
+    if (!duration) return {resp::Error{"ERR value is not an integer or out of range"}};
+    // Nonpositive EXPIRE values can be handled directly without multiplying.
+    if (*duration <= 0) {
+        return {static_cast<std::int64_t>(store_.expire(request[1], std::chrono::milliseconds{0}, commandTime_))};
+    }
+    if (seconds && *duration > std::numeric_limits<std::int64_t>::max() / 1000) {
+        return {resp::Error{"ERR invalid expire time"}};
+    }
+    const auto milliseconds = seconds ? *duration * 1000 : *duration;
+    try {
+        return {static_cast<std::int64_t>(store_.expire(request[1],
+            std::chrono::milliseconds{milliseconds}, commandTime_))};
+    } catch (const std::out_of_range&) {
+        return {resp::Error{"ERR invalid expire time"}};
+    }
+}
+
+resp::Value CommandExecutor::executeExpire(const resp::Request& request) {
+    return setExpiration(request, true);
+}
+
+resp::Value CommandExecutor::executePexpire(const resp::Request& request) {
+    return setExpiration(request, false);
+}
+
+resp::Value CommandExecutor::executeTtl(const resp::Request& request) {
+    const auto milliseconds = store_.ttl(request[1], commandTime_);
+    // Redis rounds TTL to the nearest second; quotient/remainder avoids overflow.
+    return {milliseconds < 0 ? milliseconds : milliseconds / 1000 + (milliseconds % 1000 >= 500)};
+}
+
+resp::Value CommandExecutor::executePttl(const resp::Request& request) {
+    return {store_.ttl(request[1], commandTime_)};
+}
+
+resp::Value CommandExecutor::executePersist(const resp::Request& request) {
+    return {static_cast<std::int64_t>(store_.persist(request[1], commandTime_))};
 }

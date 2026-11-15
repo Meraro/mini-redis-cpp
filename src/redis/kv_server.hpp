@@ -69,10 +69,12 @@ private:
     void appendPollArgs(std::vector<pollfd>& args) const;
     /** @brief Refresh activity after transferred bytes and move the connection to the idle list tail. */
     void touchConnection(int fd, Clock::time_point now) noexcept;
-    /** @brief Round up the nearest idle deadline to milliseconds; return -1 for none or 0 if already due. */
+    /** @brief Round up the nearest idle or key-expiration deadline to milliseconds; return -1 for none or 0 if already due. */
     [[nodiscard]] int nextTimeoutMs(Clock::time_point now) const noexcept;
     /** @brief Remove due connections from the list front, stopping at the first future deadline. */
     void processTimeouts(Clock::time_point now) noexcept;
+    /** @brief Process idle deadlines and a bounded batch of expired database keys. */
+    void processTimers(Clock::time_point now);
 	
     /**
      * @brief Parse, execute and enqueue one response before consuming exactly that request's bytes.

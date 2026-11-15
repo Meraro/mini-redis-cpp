@@ -42,7 +42,7 @@ void KvServer::run() {
         if (rv < 0) {
             const int error = errno;
             if (error == EINTR) {
-                processTimeouts(Clock::now());
+                processTimers(Clock::now());
                 continue;
             }
             throw std::system_error(error, std::system_category(), "poll");
@@ -72,7 +72,7 @@ void KvServer::run() {
                 removeConnection(fd);
             }
         }
-        processTimeouts(Clock::now());
+        processTimers(Clock::now());
     }
 }
 
@@ -216,10 +216,13 @@ void KvServer::touchConnection(int fd, Clock::time_point now) noexcept {
 }
 
 int KvServer::nextTimeoutMs(Clock::time_point now) const noexcept {
-    if (idleOrder_.empty()) {
-        return -1;
+    auto next = executor_.nextExpiration();
+    if (!idleOrder_.empty()) {
+        const auto idleDeadline = connections_[idleOrder_.front()].lastActive + kIdleTimeout;
+        if (!next || idleDeadline < *next) next = idleDeadline;
     }
-    const auto deadline = connections_[idleOrder_.front()].lastActive + kIdleTimeout;
+    if (!next) return -1;
+    const auto deadline = *next;
     if (deadline <= now) {
         return 0;
     }
@@ -238,6 +241,11 @@ void KvServer::processTimeouts(Clock::time_point now) noexcept {
         dev::traceEvent("idle_timeout", fd);
         removeConnection(fd);
     }
+}
+
+void KvServer::processTimers(Clock::time_point now) {
+    processTimeouts(now);
+    executor_.processTimers(now);
 }
 
 [[nodiscard]]

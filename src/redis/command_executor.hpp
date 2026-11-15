@@ -14,6 +14,8 @@
  */
 class CommandExecutor {
 public:
+    using Clock = KeyValueStore::Clock;
+    using TimePoint = Clock::time_point;
     /** @brief Initialize an empty database with the selected backend. */
     explicit CommandExecutor(
         KeyValueStore::Backend backend = KeyValueStore::Backend::HashTable);
@@ -21,11 +23,18 @@ public:
     /**
      * @brief Validate name/basic arity and dispatch to a handler.
      * Command errors become RESP Error values; allocation and internal storage exceptions propagate.
+     * The supplied timestamp is shared by all operations in this synchronous command.
      */
-    [[nodiscard]] resp::Value execute(const resp::Request& request);
+    [[nodiscard]] resp::Value execute(const resp::Request& request, TimePoint now = Clock::now());
+
+    /** @brief Event-loop expiration work, independent of incoming commands. */
+    void processTimers(TimePoint now);
+    [[nodiscard]] std::optional<TimePoint> nextExpiration() const noexcept;
 
 private:
+    static constexpr std::size_t kExpirationWorkBudget = 64;
     KeyValueStore store_;
+    TimePoint commandTime_{}; // One consistent timestamp for the synchronous request.
 
     /** @brief Return PONG or echo the optional argument as a Bulk String. */
     resp::Value executePing(const resp::Request& request);
@@ -57,6 +66,12 @@ private:
      * Support negative indexes and WITHSCORES; oversized arrays yield an Error rather than a dropped connection.
      */
     resp::Value executeZrange(const resp::Request& request);
+    resp::Value executeExpire(const resp::Request& request);
+    resp::Value executePexpire(const resp::Request& request);
+    resp::Value executeTtl(const resp::Request& request);
+    resp::Value executePttl(const resp::Request& request);
+    resp::Value executePersist(const resp::Request& request);
+    resp::Value setExpiration(const resp::Request& request, bool seconds);
 };
 
 #endif
