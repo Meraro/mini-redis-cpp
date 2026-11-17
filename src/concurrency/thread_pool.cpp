@@ -1,8 +1,7 @@
 #include "thread_pool.hpp"
 #include <mutex>
-#include <new>
 #include <stdexcept>
-
+#include <utility>
 
 ThreadPool::ThreadPool(std::size_t workerCount, std::size_t queueCapacity) : queueCapacity_(queueCapacity) {
     if (workerCount < 1) {
@@ -24,7 +23,7 @@ ThreadPool::ThreadPool(std::size_t workerCount, std::size_t queueCapacity) : que
                 accepting_ = false;
             }
 
-            workAvaliable_.notify_all();
+            workAvailable_.notify_all();
             for (auto& t: workers_) {
                 t.join();
             }
@@ -32,7 +31,19 @@ ThreadPool::ThreadPool(std::size_t workerCount, std::size_t queueCapacity) : que
             throw;
         }
     }
-};
+}
+
+ThreadPool::~ThreadPool() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        accepting_ = false;
+    }
+
+    workAvailable_.notify_all();
+    for (auto& worker: workers_) {
+        worker.join();
+    }
+}
 
 [[nodiscard]]
 bool ThreadPool::trySubmit(Task &task) {
@@ -48,7 +59,7 @@ bool ThreadPool::trySubmit(Task &task) {
         tasks_.push_back(std::move(task));
     }
 
-    workAvaliable_.notify_one();
+    workAvailable_.notify_one();
     return true;
 }
 
@@ -58,7 +69,7 @@ void ThreadPool::workerLoop() {
             Task task;
             {
                 std::unique_lock<std::mutex> lock(mutex_);
-                workAvaliable_.wait(lock, [this] {
+                workAvailable_.wait(lock, [this] {
                     return !accepting_ || !tasks_.empty();
                 });
                 if (!accepting_ && tasks_.empty()) {
@@ -89,6 +100,5 @@ void ThreadPool::waitIdle() {
     idle_.wait(lock, [this] {
         return tasks_.empty() && activeWorkers_ == 0;
     });
-
-    return;
 }
+

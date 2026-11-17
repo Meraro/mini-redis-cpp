@@ -16,7 +16,7 @@ struct ReclaimOptions {
 class ValueReclaimer {
 public:
     explicit ValueReclaimer(ReclaimOptions options = {});
-    ~ValueReclaimer();
+    ~ValueReclaimer() = default;
 
     ValueReclaimer(const ValueReclaimer&) = delete;
     ValueReclaimer& operator=(const ValueReclaimer&) = delete;

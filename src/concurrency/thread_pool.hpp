@@ -28,7 +28,7 @@ private:
     std::vector<std::thread> workers_;
     std::deque<Task> tasks_;
     std::mutex mutex_;
-    std::condition_variable workAvaliable_;
+    std::condition_variable workAvailable_;
     std::condition_variable idle_;
     bool accepting_ = true;
     std::size_t activeWorkers_ = 0;
