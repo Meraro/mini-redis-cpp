@@ -216,6 +216,7 @@ void KvServer::touchConnection(int fd, Clock::time_point now) noexcept {
 }
 
 int KvServer::nextTimeoutMs(Clock::time_point now) const noexcept {
+    // Wake for whichever comes first: idle connection cleanup or database key expiration.
     auto next = executor_.nextExpiration();
     if (!idleOrder_.empty()) {
         const auto idleDeadline = connections_[idleOrder_.front()].lastActive + kIdleTimeout;
@@ -244,6 +245,7 @@ void KvServer::processTimeouts(Clock::time_point now) noexcept {
 }
 
 void KvServer::processTimers(Clock::time_point now) {
+    // Process both policies even when poll woke for I/O rather than a deadline.
     processTimeouts(now);
     executor_.processTimers(now);
 }

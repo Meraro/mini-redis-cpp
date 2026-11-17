@@ -8,6 +8,7 @@
 #include "hash_table.hpp"
 #include "redis_value.hpp"
 #include "expiration_queue.hpp"
+#include "storage/value_reclaimer.hpp"
 #include <cstdint>
 
 #include <cstddef>
@@ -31,13 +32,20 @@ public:
     /** @brief Initialize the chosen backend; an unknown enum value throws invalid_argument. */
     explicit KeyValueStore(Backend backend = Backend::HashTable);
 
-    /** @brief Borrow a live value; lazily remove an expired key and return nullptr. */
+    /**
+     * @brief Borrow a live value; lazily remove an expired key and return nullptr.
+     * Use the same now throughout one command. Do not retain the pointer across mutation or destruction.
+     */
     [[nodiscard]] RedisValue* get(std::string_view key, TimePoint now = Clock::now());
-    /** @brief Borrow a live read-only value; expired keys are hidden without mutation. */
+    /**
+     * @brief Borrow a live read-only value; expired keys are hidden without mutation.
+     * Physical cleanup is deferred to a mutable lookup or processExpired.
+     * Do not retain the pointer across mutation or destruction.
+     */
     [[nodiscard]] const RedisValue* get(std::string_view key, TimePoint now = Clock::now()) const;
     /** @brief Replace any previous value and remove its TTL only after successful storage. */
     void set(std::string key, RedisValue value);
-    /** @brief Remove a key and its value regardless of type; report whether it existed. */
+    /** @brief Remove value and schedule; report true only if the key was logically live at now. */
     [[nodiscard]] bool erase(std::string_view key, TimePoint now = Clock::now());
     /** @brief Check key existence independently of value content or type. */
     [[nodiscard]] bool exists(std::string_view key, TimePoint now = Clock::now()) const;
@@ -49,22 +57,38 @@ public:
     /** @brief Advance incremental hash migration; the map backend needs no maintenance step. */
     void maintenanceStep() noexcept;
 
-    /** @brief Set a relative TTL; nonpositive durations delete an existing live key. */
+    /**
+     * @brief Set a relative TTL; nonpositive durations delete an existing live key.
+     * @return false for an absent/expired key, true when expiration or deletion is applied.
+     * @throws std::out_of_range If a positive duration or resulting deadline exceeds the clock range.
+     */
     bool expire(std::string_view key, std::chrono::milliseconds ttl, TimePoint now = Clock::now());
     /** @brief Remaining milliseconds; -2 means absent, -1 means no expiration. */
     [[nodiscard]] std::int64_t ttl(std::string_view key, TimePoint now = Clock::now()) const;
+    /** @brief Remove a live key's TTL; return false for an absent, expired or already persistent key. */
     bool persist(std::string_view key, TimePoint now = Clock::now());
-    /** @brief Delete at most budget due keys; zero budget does no work. */
+    /**
+     * @brief Delete at most budget due keys; zero budget does no work.
+     * @return Number of schedules processed. Remaining due work keeps the next deadline immediately ready.
+     * The budget counts keys, not time or the cost of destroying a large value.
+     */
     std::size_t processExpired(TimePoint now, std::size_t budget);
+    /** @brief Return the earliest scheduled deadline without mutation, or nullopt if no TTLs remain. */
     [[nodiscard]] std::optional<TimePoint> nextExpiration() const noexcept;
 
 private:
     static constexpr std::size_t kRehashWorkBudget = 16;
     using Map = std::map<std::string, RedisValue, std::less<>>;
     std::variant<Map, HashTable> store_;
-    ExpirationQueue expirations_;
+    ExpirationQueue expirations_; ///< Separate metadata shared by all stored value types.
+    /** @brief Test logical expiration, including equality with the deadline, without removing anything. */
+
+    ValueReclaimer reclaimer_;
     [[nodiscard]] bool isExpired(std::string_view key, TimePoint now) const noexcept;
+    /** @brief Erase physical storage only; callers must also maintain expiration metadata. */
     bool eraseStored(std::string_view key);
+    [[nodiscard]]
+    std::optional<RedisValue> extractStored(std::string_view key);
 };
 
 #endif

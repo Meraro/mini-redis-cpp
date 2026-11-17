@@ -3,6 +3,8 @@
  * @brief Adapts map and custom HashTable operations through variant visitation.
  */
 #include "key_value_store.hpp"
+#include "storage/redis_value.hpp"
+#include "storage/value_reclaimer.hpp"
 
 #include <stdexcept>
 #include <type_traits>
@@ -23,7 +25,10 @@ KeyValueStore::KeyValueStore(Backend backend) {
 RedisValue* KeyValueStore::get(std::string_view key, TimePoint now) {
     if (isExpired(key, now)) {
         expirations_.erase(key);
-        eraseStored(key);
+        auto extracted = extractStored(key);
+        if (extracted.has_value()) {
+            reclaimer_.reclaim(std::move(extracted.value()));
+        }
         return nullptr;
     }
     return std::visit([key](auto& store) -> RedisValue* {
@@ -51,6 +56,7 @@ const RedisValue* KeyValueStore::get(std::string_view key, TimePoint now) const 
 }
 
 void KeyValueStore::set(std::string key, RedisValue value) {
+    // Keep key intact for schedule cancellation; a failed storage update must not remove its TTL.
     std::visit([&](auto& store) {
         store.insert_or_assign(key, std::move(value));
     }, store_);
@@ -58,10 +64,17 @@ void KeyValueStore::set(std::string key, RedisValue value) {
 }
 
 bool KeyValueStore::erase(std::string_view key, TimePoint now) {
+    // Physical presence is insufficient: DEL must not count an already-expired key as removed.
     const bool expired = isExpired(key, now);
     expirations_.erase(key);
-    const bool removed = eraseStored(key);
-    return removed && !expired;
+    auto extracted = extractStored(key);
+
+    if (extracted.has_value()) {
+        reclaimer_.reclaim(std::move(extracted.value()));
+        return !expired;
+    } else {
+        return false;
+    }
 }
 
 bool KeyValueStore::eraseStored(std::string_view key) {
@@ -80,11 +93,30 @@ bool KeyValueStore::eraseStored(std::string_view key) {
     }, store_);
 }
 
+[[nodiscard]]
+std::optional<RedisValue> KeyValueStore::extractStored(std::string_view key) {
+    return std::visit([key](auto& store) -> std::optional<RedisValue> {
+        using Store = std::decay_t<decltype(store)>;
+        if constexpr (std::is_same_v<Store, Map>) {
+            const auto it = store.find(key);
+            if (it == store.end()) {
+                return std::nullopt;
+            }
+            auto res = std::move(it->second);
+            store.erase(it);
+            return res;
+        } else {
+            return store.extract(key);
+        }
+    }, store_);
+}
+
 bool KeyValueStore::exists(std::string_view key, TimePoint now) const {
     return get(key, now) != nullptr;
 }
 
 std::size_t KeyValueStore::size(TimePoint now) const noexcept {
+    // Due schedules still refer to physically stored keys until a cleanup path removes both.
     return std::visit([](const auto& store) { return store.size(); }, store_) - expirations_.expiredCount(now);
 }
 
@@ -105,6 +137,7 @@ bool KeyValueStore::isExpired(std::string_view key, TimePoint now) const noexcep
 }
 
 bool KeyValueStore::expire(std::string_view key, std::chrono::milliseconds ttl, TimePoint now) {
+    // Validate both duration conversion and deadline addition before performing either arithmetic.
     if (ttl.count() > 0) {
         const auto maximum = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::duration::max());
         if (ttl > maximum) throw std::out_of_range("TTL exceeds clock range");
@@ -131,13 +164,18 @@ bool KeyValueStore::persist(std::string_view key, TimePoint now) {
 }
 
 std::size_t KeyValueStore::processExpired(TimePoint now, std::size_t budget) {
+    // Bound eager cleanup; lookups still hide due keys left behind when this budget is exhausted.
     std::size_t removed = 0;
     while (removed < budget) {
         const auto* item = expirations_.next();
         if (!item || item->expiresAt > now) break;
         // The schedule owns the key until both the value and its timer are erased.
-        eraseStored(item->key);
+        auto extracted = extractStored(item->key);
         expirations_.erase(item->key);
+        if (extracted.has_value()) {
+            reclaimer_.reclaim(std::move(extracted.value()));
+        }
+
         ++removed;
     }
     return removed;

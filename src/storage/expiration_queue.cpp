@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Indexed heap maintenance and ownership-safe expiration schedule updates.
+ */
 #include "expiration_queue.hpp"
 
 #include <utility>
@@ -9,6 +13,7 @@ void ExpirationQueue::swapEntries(std::size_t first, std::size_t second) noexcep
 }
 
 void ExpirationQueue::repair(std::size_t position) noexcept {
+    // An earlier deadline can violate the parent edge; otherwise only child edges need repair.
     if (position > 0 && heap_[position]->item.expiresAt < heap_[(position - 1) / 2]->item.expiresAt) {
         while (position > 0) {
             const auto parent = (position - 1) / 2;
@@ -36,6 +41,7 @@ void ExpirationQueue::upsert(std::string_view key, TimePoint expiresAt) {
         return;
     }
     auto record = std::make_unique<Record>(Record{{std::string(key), expiresAt}, heap_.size()});
+    // This view must reference the record's immutable string, not the caller's temporary input.
     const std::string_view ownedKey = record->item.key;
     auto* pointer = record.get();
     const auto inserted = records_.emplace(ownedKey, std::move(record)).first;
@@ -52,6 +58,7 @@ bool ExpirationQueue::erase(std::string_view key) noexcept {
     const auto found = records_.find(key);
     if (found == records_.end()) return false;
     const auto position = found->second->position;
+    // Fill the hole with the last slot, repair its order, then release the removed record.
     if (position != heap_.size() - 1) swapEntries(position, heap_.size() - 1);
     heap_.pop_back();
     if (position < heap_.size()) repair(position);

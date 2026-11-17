@@ -3,11 +3,13 @@
  * @brief Lookup, chain updates and bounded node migration during table growth.
  */
 #include "hash_table.hpp"
+#include "storage/redis_value.hpp"
 
 #include <cstddef>
 #include <cassert>
 #include <functional>
 #include <initializer_list>
+#include <optional>
 #include <stdexcept>
 #include <memory>
 #include <utility>
@@ -95,7 +97,7 @@ const RedisValue* HashTable::find(std::string_view key) const {
 }
 
 void HashTable::insert_or_assign(std::string key, RedisValue value) {
-    rehashStep(kRehashWorkBudget);
+    rehashStep();
 
     const auto hashCode = hashKey(key);
     for (Table* table : {&current_, old_ ? &*old_ : nullptr}) {
@@ -135,7 +137,12 @@ void HashTable::insert_or_assign(std::string key, RedisValue value) {
 
 [[nodiscard]]
 bool HashTable::erase(std::string_view key) {
-    rehashStep(kRehashWorkBudget);
+    return extract(key).has_value();
+}
+
+[[nodiscard]]
+std::optional<RedisValue> HashTable::extract(std::string_view key) {
+    rehashStep();
 
     const auto hashCode = hashKey(key);
     for (Table* table : {&current_, old_ ? &*old_ : nullptr}) {
@@ -143,19 +150,20 @@ bool HashTable::erase(std::string_view key) {
             continue;
         }
         const auto index = bucketIndex(hashCode, table->buckets_.size());
-        for (auto* link = &table->buckets_[index]; *link;
-             link = &(*link)->next) {
+        for (auto* link = &table->buckets_[index] ; *link ; link = &(*link)->next) {
             const Node* node = link->get();
-            if (node->hash_code == hashCode && node->key == key) {
+
+            if (node->hash_code == hashCode && node->key ==key) {
                 auto removed = std::move(*link);
                 *link = std::move(removed->next);
                 --table->size_;
-                return true;
+
+                return std::move(removed->value);
             }
         }
     }
 
-    return false;
+    return std::nullopt;
 }
 
 void HashTable::rehash(std::size_t newBucketCount) {
@@ -209,6 +217,10 @@ void HashTable::startRehash(std::size_t newBucketCount) {
     current_ = std::move(newTable);
     current_.size_ = 0;
     rehashIndex_ = 0;
+}
+
+void HashTable::rehashStep() noexcept {
+    rehashStep(kRehashWorkBudget);
 }
 
 void HashTable::rehashStep(std::size_t workBudget) noexcept {

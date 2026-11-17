@@ -63,6 +63,8 @@ public:
     /** @brief Unlink and destroy a matching entry from either table; return true only if removed. */
     [[nodiscard]]
     bool erase(std::string_view key);
+    [[nodiscard]]
+    std::optional<RedisValue> extract(std::string_view key);
     /** @brief Return total entries across the current and old tables. */
     [[nodiscard]]
     std::size_t size() const noexcept;
@@ -77,6 +79,8 @@ public:
      * One unit visits an empty bucket or transfers one node; zero budget does nothing.
      */
     void rehashStep(std::size_t workBudget) noexcept;
+
+    void rehashStep() noexcept;
 private:
     static constexpr std::size_t kRehashWorkBudget = 16;
 

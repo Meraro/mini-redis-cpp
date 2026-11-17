@@ -27,8 +27,12 @@ public:
      */
     [[nodiscard]] resp::Value execute(const resp::Request& request, TimePoint now = Clock::now());
 
-    /** @brief Event-loop expiration work, independent of incoming commands. */
+    /**
+     * @brief Process at most kExpirationWorkBudget due keys per call, independent of incoming commands.
+     * Also called before dispatch; this is a per-call budget, not a global budget for an entire poll iteration.
+     */
     void processTimers(TimePoint now);
+    /** @brief Expose the earliest key deadline so the event loop can choose its poll timeout. */
     [[nodiscard]] std::optional<TimePoint> nextExpiration() const noexcept;
 
 private:
@@ -66,11 +70,21 @@ private:
      * Support negative indexes and WITHSCORES; oversized arrays yield an Error rather than a dropped connection.
      */
     resp::Value executeZrange(const resp::Request& request);
+    /** @brief Apply an option-free relative TTL in seconds; nonpositive values delete a live key. */
     resp::Value executeExpire(const resp::Request& request);
+    /** @brief Apply an option-free relative TTL in milliseconds. */
     resp::Value executePexpire(const resp::Request& request);
+    /** @brief Return remaining seconds using nearest-second rounding; preserve -2/absent and -1/persistent. */
     resp::Value executeTtl(const resp::Request& request);
+    /** @brief Return remaining milliseconds, -2 for an absent key or -1 for a persistent key. */
     resp::Value executePttl(const resp::Request& request);
+    /** @brief Cancel a live key's TTL, returning Integer 1 only when a schedule was removed. */
     resp::Value executePersist(const resp::Request& request);
+    /**
+     * @brief Share duration parsing, range validation and integer responses for EXPIRE/PEXPIRE.
+     * seconds selects the input unit; positive seconds are checked before conversion to milliseconds.
+     * Invalid durations yield RESP errors instead of propagating clock-range exceptions.
+     */
     resp::Value setExpiration(const resp::Request& request, bool seconds);
 };
 
