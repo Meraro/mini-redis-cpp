@@ -30,6 +30,7 @@ public:
 private:
     ReclaimMode mode_;
     std::unique_ptr<ThreadPool> pool_;
+    std::size_t asyncThreshold_ = 1024;
 };
 
 

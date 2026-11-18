@@ -31,6 +31,10 @@ void ValueReclaimer::reclaim(RedisValue value) {
     if (mode_ == ReclaimMode::Sync) {
         return;
     }
+    const auto* set = std::get_if<SortedSet>(&value.data);
+    if (!set || set->size() < asyncThreshold_) {
+        return;
+    }
     // Async Mode
     /* Detailed Version */
     // struct Cleanup {
