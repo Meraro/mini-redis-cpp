@@ -1,8 +1,10 @@
 #ifndef V_RECLAIMER_H
 #define V_RECLAIMER_H
 
+#include "concurrency/thread_pool.hpp"
 #include "storage/redis_value.hpp"
 #include <cstddef>
+#include <memory>
 
 
 enum class ReclaimMode { Sync, Async };
@@ -16,7 +18,7 @@ struct ReclaimOptions {
 class ValueReclaimer {
 public:
     explicit ValueReclaimer(ReclaimOptions options = {});
-    ~ValueReclaimer() = default;
+    ~ValueReclaimer();
 
     ValueReclaimer(const ValueReclaimer&) = delete;
     ValueReclaimer& operator=(const ValueReclaimer&) = delete;
@@ -26,6 +28,8 @@ public:
     void reclaim(RedisValue value);
     void waitIdle();
 private:
+    ReclaimMode mode_;
+    std::unique_ptr<ThreadPool> pool_;
 };
 
 

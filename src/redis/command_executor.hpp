@@ -18,7 +18,8 @@ public:
     using TimePoint = Clock::time_point;
     /** @brief Initialize an empty database with the selected backend. */
     explicit CommandExecutor(
-        KeyValueStore::Backend backend = KeyValueStore::Backend::HashTable);
+        KeyValueStore::Backend backend = KeyValueStore::Backend::HashTable,
+        ReclaimOptions reclaimOptions = {});
 
     /**
      * @brief Validate name/basic arity and dispatch to a handler.
@@ -34,6 +35,9 @@ public:
     void processTimers(TimePoint now);
     /** @brief Expose the earliest key deadline so the event loop can choose its poll timeout. */
     [[nodiscard]] std::optional<TimePoint> nextExpiration() const noexcept;
+
+    /** @brief Wait for background destruction before recording benchmark completion. */
+    void waitForReclamation();
 
 private:
     static constexpr std::size_t kExpirationWorkBudget = 64;

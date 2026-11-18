@@ -104,7 +104,12 @@ std::pair<std::size_t, std::size_t> normalizeRange(
 }
 } // namespace
 
-CommandExecutor::CommandExecutor(KeyValueStore::Backend backend) : store_(backend) {}
+CommandExecutor::CommandExecutor(KeyValueStore::Backend backend, ReclaimOptions reclaimOptions)
+    : store_(backend, reclaimOptions) {}
+
+void CommandExecutor::waitForReclamation() {
+    store_.waitForReclamation();
+}
 
 resp::Value CommandExecutor::execute(const resp::Request& request, TimePoint now) {
     commandTime_ = now;

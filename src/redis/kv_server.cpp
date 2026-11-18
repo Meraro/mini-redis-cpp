@@ -19,8 +19,9 @@
 #include <string_view>
 
 KvServer::KvServer(const std::string& ip, std::uint16_t port,
-                       int domain, int backlog, KeyValueStore::Backend backend)
-    : server_(ip, port, domain, backlog), executor_(backend)
+                       int domain, int backlog, KeyValueStore::Backend backend,
+                       ReclaimOptions reclaimOptions)
+    : server_(ip, port, domain, backlog), executor_(backend, reclaimOptions)
 {
     server_.setNonblocking(true);
     if (dev::traceEnabled()) {

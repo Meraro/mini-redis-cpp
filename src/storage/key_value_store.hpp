@@ -30,7 +30,8 @@ public:
     enum class Backend { Map, HashTable };
 
     /** @brief Initialize the chosen backend; an unknown enum value throws invalid_argument. */
-    explicit KeyValueStore(Backend backend = Backend::HashTable);
+    explicit KeyValueStore(Backend backend = Backend::HashTable,
+                           ReclaimOptions reclaimOptions = {});
 
     /**
      * @brief Borrow a live value; lazily remove an expired key and return nullptr.
@@ -76,17 +77,20 @@ public:
     /** @brief Return the earliest scheduled deadline without mutation, or nullopt if no TTLs remain. */
     [[nodiscard]] std::optional<TimePoint> nextExpiration() const noexcept;
 
+    /** @brief Wait until all previously submitted value reclamation has completed. */
+    void waitForReclamation();
+
 private:
     static constexpr std::size_t kRehashWorkBudget = 16;
     using Map = std::map<std::string, RedisValue, std::less<>>;
     std::variant<Map, HashTable> store_;
     ExpirationQueue expirations_; ///< Separate metadata shared by all stored value types.
-    /** @brief Test logical expiration, including equality with the deadline, without removing anything. */
-
     ValueReclaimer reclaimer_;
+
+    /** @brief Test logical expiration, including equality with the deadline, without removing anything. */
     [[nodiscard]] bool isExpired(std::string_view key, TimePoint now) const noexcept;
-    /** @brief Erase physical storage only; callers must also maintain expiration metadata. */
-    bool eraseStored(std::string_view key);
+    /** @brief Borrow physical storage without checking or removing expiration metadata. */
+    [[nodiscard]] RedisValue* findStored(std::string_view key);
     [[nodiscard]]
     std::optional<RedisValue> extractStored(std::string_view key);
 };

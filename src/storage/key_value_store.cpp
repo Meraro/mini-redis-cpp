@@ -10,7 +10,8 @@
 #include <type_traits>
 #include <utility>
 
-KeyValueStore::KeyValueStore(Backend backend) {
+KeyValueStore::KeyValueStore(Backend backend, ReclaimOptions reclaimOptions)
+    : reclaimer_(reclaimOptions) {
     switch (backend) {
     case Backend::Map:
         break;
@@ -31,6 +32,10 @@ RedisValue* KeyValueStore::get(std::string_view key, TimePoint now) {
         }
         return nullptr;
     }
+    return findStored(key);
+}
+
+RedisValue* KeyValueStore::findStored(std::string_view key) {
     return std::visit([key](auto& store) -> RedisValue* {
         using Store = std::decay_t<decltype(store)>;
         if constexpr (std::is_same_v<Store, Map>) {
@@ -56,11 +61,25 @@ const RedisValue* KeyValueStore::get(std::string_view key, TimePoint now) const 
 }
 
 void KeyValueStore::set(std::string key, RedisValue value) {
-    // Keep key intact for schedule cancellation; a failed storage update must not remove its TTL.
+    static_assert(std::is_nothrow_swappable_v<RedisValue>,
+                  "Replacing values must not fail after mutation begins");
+    if (auto* stored = findStored(key)) {
+        // Swap without allocation: value now owns the previous contents, including expired values.
+        using std::swap;
+        swap(*stored, value);
+        expirations_.erase(key);
+        reclaimer_.reclaim(std::move(value));
+        return;
+    }
+    // Keep key intact for schedule cancellation; failed insertion leaves metadata unchanged.
     std::visit([&](auto& store) {
         store.insert_or_assign(key, std::move(value));
     }, store_);
     expirations_.erase(key);
+}
+
+void KeyValueStore::waitForReclamation() {
+    reclaimer_.waitIdle();
 }
 
 bool KeyValueStore::erase(std::string_view key, TimePoint now) {
@@ -75,22 +94,6 @@ bool KeyValueStore::erase(std::string_view key, TimePoint now) {
     } else {
         return false;
     }
-}
-
-bool KeyValueStore::eraseStored(std::string_view key) {
-    return std::visit([key](auto& store) {
-        using Store = std::decay_t<decltype(store)>;
-        if constexpr (std::is_same_v<Store, Map>) {
-            const auto it = store.find(key);
-            if (it == store.end()) {
-                return false;
-            }
-            store.erase(it);
-            return true;
-        } else {
-            return store.erase(key);
-        }
-    }, store_);
 }
 
 [[nodiscard]]

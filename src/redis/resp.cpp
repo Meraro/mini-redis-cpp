@@ -390,9 +390,7 @@ std::string encodeInteger(std::int64_t value) {
     // TODO: :<signed decimal integer>\r\n.
 
     std::string encoded = ":";
-    if (value > 0) {
-        encoded.append("+");
-    }
+    // Omit the optional positive sign for compatibility with older hiredis clients.
     encoded.append(std::to_string(value));
     encoded.append("\r\n");
     return encoded;

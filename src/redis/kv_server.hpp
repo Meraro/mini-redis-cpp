@@ -23,7 +23,8 @@ public:
     /** @brief Initialize the listener and executor, then make the listener nonblocking. */
     KvServer(const std::string& ip, std::uint16_t port,
                int domain = AF_INET, int backlog = SOMAXCONN,
-               KeyValueStore::Backend backend = KeyValueStore::Backend::HashTable);
+               KeyValueStore::Backend backend = KeyValueStore::Backend::HashTable,
+               ReclaimOptions reclaimOptions = {});
 
     /** @brief Run indefinitely, processing I/O and timers; unrecoverable listener/poll failures propagate. */
     void run();
